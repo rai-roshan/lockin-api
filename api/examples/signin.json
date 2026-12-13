@@ -1,0 +1,49 @@
+{
+  "challengeRequest": {
+    "installationId": "89b2e4ab-623e-4593-8ae9-b772209e914c",
+    "publicKey": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",
+      "y": "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+    }
+  },
+  "challengeResponse": {
+    "challengeId": "95236524-1118-4294-85ca-93c44c84c954",
+    "nonce": "example-server-nonce",
+    "expiresAt": "2026-12-13T08:05:00Z"
+  },
+  "googleRequest": {
+    "challengeId": "95236524-1118-4294-85ca-93c44c84c954",
+    "googleIdToken": "<Google-signed ID token>"
+  },
+  "googleHeaders": {
+    "Idempotency-Key": "89b2e4ab-623e-4593-8ae9-b772209e914c",
+    "DPoP": "<fresh installation-signed proof>"
+  },
+  "googleResponse": {
+    "userId": "8212a852-772f-482d-ae3b-4fff03ec1ab6",
+    "isNewUser": true,
+    "loginSessionId": "89b2e4ab-623e-4593-8ae9-b772209e914c",
+    "accessToken": "example-access",
+    "accessExpiresAt": "2026-12-13T08:15:00Z",
+    "refreshToken": "example-refresh",
+    "refreshExpiresAt": "2027-01-12T08:00:00Z"
+  },
+  "relaunchHeaders": {
+    "Authorization": "Bearer example-access"
+  },
+  "meResponse": {
+    "id": "8212a852-772f-482d-ae3b-4fff03ec1ab6",
+    "displayName": null,
+    "email": null
+  },
+  "expiredResponse": {
+    "code": "ACCESS_TOKEN_EXPIRED",
+    "requestId": "89b2e4ab-623e-4593-8ae9-b772209e914c"
+  },
+  "conflictResponse": {
+    "code": "ACTIVE_LOGIN_EXISTS",
+    "requestId": "89b2e4ab-623e-4593-8ae9-b772209e914c"
+  }
+}
