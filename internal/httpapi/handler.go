@@ -34,7 +34,9 @@ func wrap(fn endpoint) http.HandlerFunc {
 				switch f {
 				case auth.Invalid:
 					status = 400
-				case auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
+				case auth.InvalidBatch:
+					status = 422
+				case auth.SessionConflict, auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
 					status = 409
 				default:
 					status = 401
@@ -107,6 +109,17 @@ func New(s *auth.Service) http.Handler {
 			return nil, auth.Unauthorized
 		}
 		return s.Me(r.Context(), token)
+	}))
+	m.HandleFunc("POST /v1/focus-sessions/{sessionId}/events", wrap(func(r *http.Request) (any, error) {
+		kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(kind, "Bearer") || token == "" {
+			return nil, auth.Unauthorized
+		}
+		var batch auth.Batch
+		if decode(r, &batch) != nil {
+			return nil, auth.InvalidBatch
+		}
+		return s.SyncFocus(r.Context(), token, r.PathValue("sessionId"), batch)
 	}))
 	return m
 }

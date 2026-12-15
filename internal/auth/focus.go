@@ -1,0 +1,110 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+const InvalidBatch Fault = "INVALID_SESSION_BATCH"
+const SessionConflict Fault = "SESSION_CONFLICT"
+
+type FocusEvent struct {
+	ID        uuid.UUID `json:"id"`
+	Sequence  int       `json:"sequence"`
+	Action    string    `json:"action"`
+	Timestamp time.Time `json:"timestamp"`
+	Name      *string   `json:"name,omitempty"`
+	Duration  *int64    `json:"durationSeconds,omitempty"`
+}
+type Batch struct {
+	Events []FocusEvent `json:"events"`
+}
+type Receipt struct {
+	Session uuid.UUID   `json:"sessionId"`
+	Events  []uuid.UUID `json:"eventIds"`
+}
+
+func (b Batch) valid() bool {
+	if len(b.Events) != 2 {
+		return false
+	}
+	a, z := b.Events[0], b.Events[1]
+	if a.ID == uuid.Nil || z.ID == uuid.Nil || a.ID == z.ID || a.Sequence != 1 || z.Sequence != 2 || a.Action != "create_start" || z.Action != "end" || a.Name == nil || strings.TrimSpace(*a.Name) == "" || utf8.RuneCountInString(*a.Name) > 1024 || strings.ContainsRune(*a.Name, 0) || z.Name != nil || z.Duration != nil || a.Duration == nil {
+		return false
+	}
+	seconds := *a.Duration
+	return seconds > 0 && seconds <= 2147483640 && seconds%60 == 0 && !a.Timestamp.IsZero() && a.Timestamp.Nanosecond()%1000 == 0 && z.Timestamp.Equal(a.Timestamp.Add(time.Duration(seconds)*time.Second))
+}
+func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Batch) (Receipt, error) {
+	var receipt Receipt
+	id, err := uuid.Parse(session)
+	if err != nil || id == uuid.Nil || !batch.valid() {
+		return receipt, InvalidBatch
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return receipt, err
+	}
+	defer tx.Rollback(ctx)
+	// Acquire the account lock before the login lock, as in sign-in.
+	var owner string
+	err = tx.QueryRow(ctx, `SELECT u.id FROM users u JOIN logins l ON l.user_id=u.id WHERE l.access_hash=$1 FOR UPDATE OF u`, digest(token)).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return receipt, Unauthorized
+	}
+	if err != nil {
+		return receipt, err
+	}
+	var expired bool
+	err = tx.QueryRow(ctx, `SELECT access_until<=clock_timestamp() FROM logins WHERE user_id=$1 AND access_hash=$2 AND active AND refresh_until>clock_timestamp() FOR UPDATE`, owner, digest(token)).Scan(&expired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return receipt, Unauthorized
+	}
+	if err != nil {
+		return receipt, err
+	}
+	if expired {
+		return receipt, Expired
+	}
+	for i := range batch.Events {
+		batch.Events[i].Timestamp = batch.Events[i].Timestamp.UTC()
+	}
+	a, z := batch.Events[0], batch.Events[1]
+	pa, err := json.Marshal(a)
+	if err != nil {
+		return receipt, err
+	}
+	pz, err := json.Marshal(z)
+	if err != nil {
+		return receipt, err
+	}
+	var matches, collision bool
+	err = tx.QueryRow(ctx, `SELECT
+ (SELECT count(*)=2 FROM session_events WHERE owner_id=$1 AND session_id=$2 AND payload IN ($3::jsonb,$4::jsonb)),
+ EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR (started_at<$6 AND ended_at>$5))) OR
+ EXISTS(SELECT FROM session_events WHERE owner_id=$1 AND id IN ($7,$8))`, owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
+	if err != nil {
+		return receipt, err
+	}
+	if !matches {
+		if collision {
+			return receipt, SessionConflict
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6)", owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration)
+		if err != nil {
+			return receipt, err
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO session_events(owner_id,id,session_id,sequence,payload) VALUES ($1,$2,$3,1,$4),($1,$5,$3,2,$6)", owner, a.ID, id, pa, z.ID, pz)
+		if err != nil {
+			return receipt, err
+		}
+	}
+	return Receipt{id, []uuid.UUID{a.ID, z.ID}}, tx.Commit(ctx)
+}
