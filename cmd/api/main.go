@@ -22,14 +22,25 @@ func required(name string) string {
 	return v
 }
 func main() {
+	migrateOnly := len(os.Args) == 2 && os.Args[1] == "migrate"
+	if len(os.Args) > 1 && !migrateOnly {
+		log.Fatal("usage: lockin-api [migrate]")
+	}
 	ctx := context.Background()
-	db, e := pgxpool.New(ctx, required("DATABASE_URL"))
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" && os.Getenv("PGHOST") == "" {
+		log.Fatal("set DATABASE_URL or PostgreSQL connection environment variables")
+	}
+	db, e := pgxpool.New(ctx, databaseURL)
 	if e != nil {
 		log.Fatal("invalid database configuration")
 	}
 	defer db.Close()
 	if auth.Migrate(ctx, db) != nil {
 		log.Fatal("database migration failed")
+	}
+	if migrateOnly {
+		return
 	}
 	client := oidc.ClientContext(ctx, &http.Client{Timeout: 5 * time.Second})
 	keys := oidc.NewRemoteKeySet(client, "https://www.googleapis.com/oauth2/v3/certs")

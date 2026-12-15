@@ -1,7 +1,53 @@
 # LOCK IN API
 Go module for the iPhone sign-in and relaunch milestone. The HTTP contract is [OpenAPI 0.2.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
-## Local development
+## Run locally on Colima
+
+Install the Docker CLI, Colima, Compose, and the recipe runner with
+`brew install colima docker docker-compose just`. The recipes use the default
+`colima` Docker context. They accept either the `docker compose` plugin or the
+standalone `docker-compose` executable supplied by Homebrew.
+
+```sh
+just setup
+```
+
+This starts the two containers, applies the schema and confirms that
+`GET /v1/me` returns `401 INVALID_LOGIN` for an unauthenticated request. A
+placeholder Google audience is enough for this check.
+
+| Recipe | What it does |
+|---|---|
+| `just api` | Builds the Go image and starts the API with its database dependency. |
+| `just postgres` | Pulls PostgreSQL 17, starts it, and waits for readiness. |
+| `just seed` | Applies the versioned auth schema, including `users`, in a one-off container. Safe to rerun. Create user records through sign-in. |
+| `just setup` | Runs database startup, migration, API deployment, and the HTTP smoke test. |
+| `just down` | Stops and removes the stack containers while retaining the PostgreSQL volume. |
+
+`just env` creates an ignored `.env` from `.env.example` with a random
+database password and a stable 32-byte retry key. Edit that file to change
+settings. Keep the retry key stable across API restarts so existing encrypted
+retry responses remain readable. Both host ports bind to loopback. The API
+uses host port 8080 and PostgreSQL uses 5432 by default. For an occupied
+port, change `API_HOST_PORT` or `POSTGRES_HOST_PORT` and rerun `just setup`.
+PostgreSQL initializes the admin and database from `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, and `POSTGRES_DB` on the first run with an empty volume.
+Change credentials in PostgreSQL itself before updating the config for an
+existing volume.
+
+For startup failures, run `colima status` and
+`docker-compose --context colima logs postgres api` (or use
+`docker --context colima compose logs postgres api` with the plugin).
+If you copied `.env.example` manually, fill in `POSTGRES_PASSWORD` and
+`RETRY_KEY` with outputs from `openssl rand -hex 24` and
+`openssl rand -base64 32` respectively.
+
+For real Google sign-in, set `GOOGLE_AUDIENCE` to the backend OAuth client ID.
+For iPhone testing, expose the loopback API through a reachable HTTPS proxy
+and set `PUBLIC_ORIGIN` to that HTTPS origin. The DPoP proof must use the same
+origin. Leave both host bindings on loopback for this local stack.
+
+## Run Go directly
 Install Go 1.26+ and start PostgreSQL 17. Create a dedicated database and configure a role that can create tables. From the repository root:
 
 ```sh
