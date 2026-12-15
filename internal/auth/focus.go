@@ -110,7 +110,7 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 	var matches, collision bool
 	err = tx.QueryRow(ctx, `SELECT
  (SELECT count(*)=2 FROM session_events WHERE owner_id=$1 AND session_id=$2 AND payload IN ($3::jsonb,$4::jsonb)),
- EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5<$6 AND started_at<ended_at AND started_at<$6 AND ended_at>$5))) OR
+ EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5::timestamptz<$6::timestamptz AND started_at<ended_at AND started_at<$6 AND ended_at>$5))) OR
  EXISTS(SELECT FROM session_events WHERE owner_id=$1 AND id IN ($7,$8))`, owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
 	if err != nil {
 		return receipt, err
