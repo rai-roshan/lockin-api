@@ -34,7 +34,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 				switch f {
 				case auth.Invalid:
 					status = 400
-				case auth.Conflict, auth.RetryExpired:
+				case auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
 					status = 409
 				default:
 					status = 401
@@ -42,6 +42,10 @@ func wrap(fn endpoint) http.HandlerFunc {
 			}
 			w.WriteHeader(status)
 			result = map[string]string{"code": code, "requestId": id}
+		}
+		if e == nil && result == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
 		}
 		json.NewEncoder(w).Encode(result)
 	}
@@ -75,6 +79,27 @@ func New(s *auth.Service) http.Handler {
 			return nil, e
 		}
 		return s.SignIn(r.Context(), b.ChallengeID, b.Token, r.Header.Get("Idempotency-Key"), r.Header.Get("DPoP"))
+	}))
+	m.HandleFunc("POST /v1/auth/refresh", wrap(func(r *http.Request) (any, error) {
+		var b struct {
+			Token string `json:"refreshToken"`
+		}
+		if e := decode(r, &b); e != nil {
+			return nil, e
+		}
+		return s.Refresh(r.Context(), b.Token, r.Header.Get("Idempotency-Key"), r.Header.Get("DPoP"))
+	}))
+	m.HandleFunc("POST /v1/auth/logout", wrap(func(r *http.Request) (any, error) {
+		if kind, bearer, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(kind, "Bearer") && bearer != "" {
+			return nil, s.Logout(r.Context(), bearer, "", "")
+		}
+		var b struct {
+			Token string `json:"refreshToken"`
+		}
+		if e := decode(r, &b); e != nil {
+			return nil, e
+		}
+		return nil, s.Logout(r.Context(), "", b.Token, r.Header.Get("DPoP"))
 	}))
 	m.HandleFunc("GET /v1/me", wrap(func(r *http.Request) (any, error) {
 		kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")

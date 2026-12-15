@@ -69,6 +69,9 @@ func TestAuthenticationContract(t *testing.T) {
 		resp, e := client.Do(r)
 		check(e)
 		defer resp.Body.Close()
+		if resp.StatusCode == 204 && status == 204 {
+			return nil
+		}
 		var obj map[string]any
 		check(json.NewDecoder(resp.Body).Decode(&obj))
 		if resp.StatusCode != status {
@@ -96,8 +99,9 @@ func TestAuthenticationContract(t *testing.T) {
 		return raw
 	}
 	attempt := uuid.NewString()
+	target := endpoint
 	proof := func() string {
-		p := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{"htm": "POST", "htu": endpoint, "iat": time.Now().Unix(), "jti": uuid.NewString()})
+		p := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{"htm": "POST", "htu": target, "iat": time.Now().Unix(), "jti": uuid.NewString()})
 		p.Header["typ"] = "dpop+jwt"
 		p.Header["jwk"] = k
 		v, e := p.SignedString(device)
@@ -154,4 +158,30 @@ func TestAuthenticationContract(t *testing.T) {
 	if call("GET", "/v1/me", nil, bearer, 401)["code"] != "ACCESS_TOKEN_EXPIRED" {
 		t.Fatal("expiry code")
 	}
+
+	target = "https://api.example.test/v1/auth/refresh"
+	attempt = uuid.NewString()
+	body := map[string]any{"refreshToken": second["refreshToken"]}
+	renew := func(status int) map[string]any {
+		return call("POST", "/v1/auth/refresh", body, map[string]string{"Idempotency-Key": attempt, "DPoP": proof()}, status)
+	}
+	pair := renew(200)
+	if !reflect.DeepEqual(pair, renew(200)) || pair["refreshToken"] == second["refreshToken"] {
+		t.Fatal("rotation recovery failed")
+	}
+	bearer["Authorization"] = fmt.Sprint("Bearer ", pair["accessToken"])
+	call("GET", "/v1/me", nil, bearer, 200)
+	attempt = uuid.NewString()
+	renew(401)
+	call("GET", "/v1/me", nil, bearer, 401)
+	target = endpoint
+	c = challenge()
+	attempt = uuid.NewString()
+	third := login(idToken(c["nonce"], "test-audience"), proof(), 200)
+	target = "https://api.example.test/v1/auth/logout"
+	call("POST", "/v1/auth/logout", body, map[string]string{"DPoP": proof()}, 204)
+	bearer["Authorization"] = fmt.Sprint("Bearer ", third["accessToken"])
+	call("GET", "/v1/me", nil, bearer, 200)
+	call("POST", "/v1/auth/logout", nil, bearer, 204)
+	call("GET", "/v1/me", nil, bearer, 401)
 }
