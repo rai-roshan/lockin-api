@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LOCK IN authentication",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/v1/auth/challenge": {
@@ -394,6 +394,219 @@
           },
           {}
         ]
+      }
+    },
+    "/v1/focus-sessions/{sessionId}/events": {
+      "post": {
+        "operationId": "syncFocusSession",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "sequence": {
+                              "type": "integer",
+                              "enum": [
+                                1
+                              ]
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "create_start"
+                              ]
+                            },
+                            "timestamp": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1024
+                            },
+                            "durationSeconds": {
+                              "type": "integer",
+                              "minimum": 60,
+                              "multipleOf": 60,
+                              "maximum": 2147483640
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "sequence",
+                            "action",
+                            "timestamp",
+                            "name",
+                            "durationSeconds"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "sequence": {
+                              "type": "integer",
+                              "enum": [
+                                2
+                              ]
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "end"
+                              ]
+                            },
+                            "timestamp": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "sequence",
+                            "action",
+                            "timestamp"
+                          ]
+                        }
+                      ]
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": [
+                  "events"
+                ]
+              },
+              "example": {
+                "events": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "sequence": 1,
+                    "action": "create_start",
+                    "timestamp": "2026-12-15T10:00:00Z",
+                    "name": "Study",
+                    "durationSeconds": 60
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000002",
+                    "sequence": 2,
+                    "action": "end",
+                    "timestamp": "2026-12-15T10:01:00Z"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed or identical retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "sessionId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "eventIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "sessionId",
+                    "eventIds"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid login or expired access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SESSION_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_SESSION_BATCH",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
