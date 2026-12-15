@@ -175,7 +175,7 @@ func TestAuthenticationContract(t *testing.T) {
 	}
 	bearer["Authorization"] = fmt.Sprint("Bearer ", pair["accessToken"])
 	call("GET", "/v1/me", nil, bearer, 200)
-	_, e = db.Exec(ctx, "UPDATE spent_refresh_tokens SET retry_until=now() WHERE login_id=$1", second["loginSessionId"])
+	_, e = db.Exec(ctx, "UPDATE spent_refresh_tokens SET retry_until=TIMESTAMPTZ '2000-01-01' WHERE login_id=$1", second["loginSessionId"])
 	check(e)
 	if renew(409)["code"] != "REFRESH_RETRY_EXPIRED" {
 		t.Fatal("expected refresh delivery window to close")
