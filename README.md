@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.4.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.5.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 ## Run locally on Colima
 
@@ -72,3 +72,7 @@ The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Termina
 cmd/api assembles configuration and trusted dependencies. internal/httpapi translates wire requests, errors and correlation IDs. internal/auth owns identity verification, transactions and the login invariant. The fixed Google issuer and unique Google subject identify accounts. A partial unique index allows one active login per user. Credential lookup uses SHA-256 digests. Only bounded retry delivery stores an AES-GCM-encrypted credential response. Expired challenge and proof records are purged every minute. Keep credentials and request bodies out of proxy logs.
 
 Tests use synthetic identity tokens. Real Google nonce propagation and configured iOS/backend client IDs must be checked during the iPhone integration milestone.
+
+## Session history rollout
+
+Deploy the API before the iOS outbox upgrade. Migration 005 backs up retry evidence on each completed session, and the API continues populating the legacy event table for rollback compatibility. The history endpoint accepts a bounded UTC interval and an optional cursor. Each page belongs to the authenticated account. Retire the server event table in a later migration after deployment and rollback verification.
