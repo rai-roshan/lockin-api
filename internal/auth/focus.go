@@ -39,7 +39,7 @@ func (b Batch) valid() bool {
 	if a.ID == uuid.Nil || z.ID == uuid.Nil || a.ID == z.ID {
 		return false
 	}
-	if a.Sequence != 1 || z.Sequence != 2 || a.Action != "create_start" || z.Action != "end" {
+	if a.Sequence != 1 || z.Sequence != 2 || a.Action != "create_start" {
 		return false
 	}
 	if a.Name == nil || strings.TrimSpace(*a.Name) == "" || utf8.RuneCountInString(*a.Name) > 1024 || strings.ContainsRune(*a.Name, 0) {
@@ -52,7 +52,18 @@ func (b Batch) valid() bool {
 	if seconds <= 0 || seconds > 2147483640 || seconds%60 != 0 {
 		return false
 	}
-	return !a.Timestamp.IsZero() && a.Timestamp.Nanosecond()%1000 == 0 && z.Timestamp.Equal(a.Timestamp.Add(time.Duration(seconds)*time.Second))
+	if a.Timestamp.IsZero() || a.Timestamp.Nanosecond()%1000 != 0 || z.Timestamp.Nanosecond()%1000 != 0 {
+		return false
+	}
+	deadline := a.Timestamp.Add(time.Duration(seconds) * time.Second)
+	switch z.Action {
+	case "end":
+		return z.Timestamp.Equal(deadline)
+	case "finish_early":
+		return !z.Timestamp.Before(a.Timestamp) && z.Timestamp.Before(deadline)
+	default:
+		return false
+	}
 }
 func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Batch) (Receipt, error) {
 	var receipt Receipt
@@ -99,7 +110,7 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 	var matches, collision bool
 	err = tx.QueryRow(ctx, `SELECT
  (SELECT count(*)=2 FROM session_events WHERE owner_id=$1 AND session_id=$2 AND payload IN ($3::jsonb,$4::jsonb)),
- EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR (started_at<$6 AND ended_at>$5))) OR
+ EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5<$6 AND started_at<ended_at AND started_at<$6 AND ended_at>$5))) OR
  EXISTS(SELECT FROM session_events WHERE owner_id=$1 AND id IN ($7,$8))`, owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
 	if err != nil {
 		return receipt, err

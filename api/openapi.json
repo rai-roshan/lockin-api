@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LOCK IN API",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/v1/auth/challenge": {
@@ -489,7 +489,8 @@
                             "action": {
                               "type": "string",
                               "enum": [
-                                "end"
+                                "end",
+                                "finish_early"
                               ]
                             },
                             "timestamp": {
@@ -614,7 +615,7 @@
             }
           }
         },
-        "description": "Send create_start followed by end at start plus durationSeconds. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. A session ending exactly when another starts is allowed. Retrying the same completed session returns its original event IDs."
+        "description": "Send create_start followed by end at the scheduled deadline, or finish_early from start up to but excluding the deadline. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. An identical retry returns the original event IDs."
       }
     }
   },

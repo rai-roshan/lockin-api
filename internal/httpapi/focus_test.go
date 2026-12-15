@@ -82,6 +82,13 @@ func TestFocusTransactions(t *testing.T) {
 	invalid := create(start)
 	invalid.Events[1].Timestamp = start
 	check(uuid.NewString(), invalid, auth.InvalidBatch)
+	earlyID := uuid.NewString()
+	early := create(start.Add(3 * time.Minute))
+	early.Events[1].Action = "finish_early"
+	check(earlyID, early, auth.InvalidBatch)
+	early.Events[1].Timestamp = early.Events[0].Timestamp
+	check(earlyID, early, nil)
+	check(earlyID, early, nil)
 	raceID := uuid.NewString()
 	last := create(start.Add(2 * time.Minute))
 	go func() { _, err := svc.SyncFocus(ctx, token, raceID, last); results <- err }()
@@ -95,7 +102,7 @@ func TestFocusTransactions(t *testing.T) {
 	check(raceID, last, auth.Unauthorized)
 	var sessions, events int
 	err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM focus_sessions WHERE owner_id=$1),(SELECT count(*) FROM session_events WHERE owner_id=$1)`, owner).Scan(&sessions, &events)
-	want := 2
+	want := 3
 	if raced == nil {
 		want++
 	}
