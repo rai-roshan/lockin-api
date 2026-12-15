@@ -121,5 +121,13 @@ func New(s *auth.Service) http.Handler {
 		}
 		return s.SyncFocus(r.Context(), token, r.PathValue("sessionId"), batch)
 	}))
+	m.HandleFunc("GET /v1/focus-sessions", wrap(func(r *http.Request) (any, error) {
+		kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(kind, "Bearer") || token == "" {
+			return nil, auth.Unauthorized
+		}
+		q := r.URL.Query()
+		return s.FocusHistory(r.Context(), token, q.Get("from"), q.Get("to"), q.Get("cursor"))
+	}))
 	return m
 }

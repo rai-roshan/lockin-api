@@ -109,8 +109,11 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 	}
 	var matches, collision bool
 	err = tx.QueryRow(ctx, `SELECT
- (SELECT count(*)=2 FROM session_events WHERE owner_id=$1 AND session_id=$2 AND payload IN ($3::jsonb,$4::jsonb)),
+ COALESCE((SELECT event_fingerprint = sha256(convert_to('v1:' || jsonb_build_array($3::jsonb,$4::jsonb)::text,'UTF8'))
+     FROM focus_sessions WHERE owner_id=$1 AND id=$2),
+     (SELECT count(*)=2 FROM session_events WHERE owner_id=$1 AND session_id=$2 AND payload IN ($3::jsonb,$4::jsonb))),
  EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5::timestamptz<$6::timestamptz AND started_at<ended_at AND started_at<$6 AND ended_at>$5))) OR
+ EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (start_event_id IN ($7,$8) OR end_event_id IN ($7,$8))) OR
  EXISTS(SELECT FROM session_events WHERE owner_id=$1 AND id IN ($7,$8))`, owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
 	if err != nil {
 		return receipt, err
@@ -119,7 +122,8 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 		if collision {
 			return receipt, SessionConflict
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6)", owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration)
+		_, err = tx.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array($10::jsonb,$11::jsonb)::text,'UTF8')))`, owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration, z.Action, a.ID, z.ID, pa, pz)
 		if err != nil {
 			return receipt, err
 		}

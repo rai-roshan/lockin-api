@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LOCK IN API",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/v1/auth/challenge": {
@@ -616,6 +616,148 @@
           }
         },
         "description": "Send create_start followed by end at the scheduled deadline, or finish_early from start up to but excluding the deadline. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. An identical retry returns the original event IDs."
+      }
+    },
+    "/v1/focus-sessions": {
+      "get": {
+        "operationId": "FocusHistory",
+        "description": "List account sessions overlapping the half-open UTC interval, up to 48 hours. Immediate finishes are included when their start is inside the interval. Sorted by start and UUID descending. Each page has up to 100 sessions.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Completed focus sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "sessions"
+                  ],
+                  "properties": {
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "startedAt",
+                          "endedAt",
+                          "durationSeconds",
+                          "completionReason"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "endedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "durationSeconds": {
+                            "type": "integer"
+                          },
+                          "completionReason": {
+                            "type": "string",
+                            "enum": [
+                              "end",
+                              "finish_early"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "sessions": [
+                    {
+                      "id": "00112233-4455-6677-8899-aabbccddeeff",
+                      "name": "Reading",
+                      "startedAt": "2026-12-15T09:00:00Z",
+                      "endedAt": "2026-12-15T09:15:00Z",
+                      "durationSeconds": 1500,
+                      "completionReason": "finish_early"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

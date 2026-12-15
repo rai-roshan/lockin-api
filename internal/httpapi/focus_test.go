@@ -5,6 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"lockin-api/internal/httpapi"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -15,12 +19,12 @@ import (
 )
 
 func TestFocusTransactions(t *testing.T) {
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
 		t.Skip("set TEST_DATABASE_URL")
 	}
 	ctx := context.Background()
-	db, err := pgxpool.New(ctx, url)
+	db, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +99,28 @@ func TestFocusTransactions(t *testing.T) {
 	immediate.Events[1].Action = "finish_early"
 	immediate.Events[1].Timestamp = immediate.Events[0].Timestamp
 	check(uuid.NewString(), immediate, nil)
+	// Exercise the HTTP history contract and both window boundaries.
+	handler := httpapi.New(svc)
+	read := func(from, to time.Time, bearer string) *httptest.ResponseRecorder {
+		query := url.Values{"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}}
+		r := httptest.NewRequest(http.MethodGet, "/v1/focus-sessions?"+query.Encode(), nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	w := read(start.Add(30*time.Second), start.Add(time.Minute), token)
+	var page auth.FocusPage
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Sessions) != 1 || page.Sessions[0].ID.String() != id {
+		t.Fatalf("unexpected overlap history: %d %s", w.Code, w.Body)
+	}
+	w = read(immediate.Events[0].Timestamp, immediate.Events[0].Timestamp.Add(time.Second), token)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Sessions) != 1 || page.Sessions[0].Reason != "finish_early" {
+		t.Fatalf("immediate finish missing: %d %s", w.Code, w.Body)
+	}
+	if w = read(start, start.Add(time.Minute), "wrong"); w.Code != 401 {
+		t.Fatal("unauthenticated history")
+	}
 	raceID := uuid.NewString()
 	last := create(start.Add(2 * time.Minute))
 	go func() { _, err := svc.SyncFocus(ctx, token, raceID, last); results <- err }()
