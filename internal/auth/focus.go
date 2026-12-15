@@ -36,11 +36,23 @@ func (b Batch) valid() bool {
 		return false
 	}
 	a, z := b.Events[0], b.Events[1]
-	if a.ID == uuid.Nil || z.ID == uuid.Nil || a.ID == z.ID || a.Sequence != 1 || z.Sequence != 2 || a.Action != "create_start" || z.Action != "end" || a.Name == nil || strings.TrimSpace(*a.Name) == "" || utf8.RuneCountInString(*a.Name) > 1024 || strings.ContainsRune(*a.Name, 0) || z.Name != nil || z.Duration != nil || a.Duration == nil {
+	if a.ID == uuid.Nil || z.ID == uuid.Nil || a.ID == z.ID {
+		return false
+	}
+	if a.Sequence != 1 || z.Sequence != 2 || a.Action != "create_start" || z.Action != "end" {
+		return false
+	}
+	if a.Name == nil || strings.TrimSpace(*a.Name) == "" || utf8.RuneCountInString(*a.Name) > 1024 || strings.ContainsRune(*a.Name, 0) {
+		return false
+	}
+	if z.Name != nil || z.Duration != nil || a.Duration == nil {
 		return false
 	}
 	seconds := *a.Duration
-	return seconds > 0 && seconds <= 2147483640 && seconds%60 == 0 && !a.Timestamp.IsZero() && a.Timestamp.Nanosecond()%1000 == 0 && z.Timestamp.Equal(a.Timestamp.Add(time.Duration(seconds)*time.Second))
+	if seconds <= 0 || seconds > 2147483640 || seconds%60 != 0 {
+		return false
+	}
+	return !a.Timestamp.IsZero() && a.Timestamp.Nanosecond()%1000 == 0 && z.Timestamp.Equal(a.Timestamp.Add(time.Duration(seconds)*time.Second))
 }
 func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Batch) (Receipt, error) {
 	var receipt Receipt
@@ -73,10 +85,9 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 	if expired {
 		return receipt, Expired
 	}
-	for i := range batch.Events {
-		batch.Events[i].Timestamp = batch.Events[i].Timestamp.UTC()
-	}
 	a, z := batch.Events[0], batch.Events[1]
+	a.Timestamp = a.Timestamp.UTC()
+	z.Timestamp = z.Timestamp.UTC()
 	pa, err := json.Marshal(a)
 	if err != nil {
 		return receipt, err

@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "LOCK IN authentication",
+    "title": "LOCK IN API",
     "version": "0.3.0"
   },
   "paths": {
@@ -562,6 +562,13 @@
                     "sessionId",
                     "eventIds"
                   ]
+                },
+                "example": {
+                  "sessionId": "00000000-0000-4000-8000-000000000003",
+                  "eventIds": [
+                    "00000000-0000-4000-8000-000000000001",
+                    "00000000-0000-4000-8000-000000000002"
+                  ]
                 }
               }
             }
@@ -606,7 +613,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Send create_start followed by end at start plus durationSeconds. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. A session ending exactly when another starts is allowed. Retrying the same completed session returns its original event IDs."
       }
     }
   },
