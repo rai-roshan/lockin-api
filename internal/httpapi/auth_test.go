@@ -165,11 +165,21 @@ func TestAuthenticationContract(t *testing.T) {
 	renew := func(status int) map[string]any {
 		return call("POST", "/v1/auth/refresh", body, map[string]string{"Idempotency-Key": attempt, "DPoP": proof()}, status)
 	}
-	pair := renew(200)
+	headers := map[string]string{"Idempotency-Key": attempt, "DPoP": proof()}
+	pair := call("POST", "/v1/auth/refresh", body, headers, 200)
+	if call("POST", "/v1/auth/refresh", body, headers, 401)["code"] != "INVALID_DEVICE_PROOF" {
+		t.Fatal("expected a fresh proof on recovery")
+	}
 	if !reflect.DeepEqual(pair, renew(200)) || pair["refreshToken"] == second["refreshToken"] {
 		t.Fatal("rotation recovery failed")
 	}
 	bearer["Authorization"] = fmt.Sprint("Bearer ", pair["accessToken"])
+	call("GET", "/v1/me", nil, bearer, 200)
+	_, e = db.Exec(ctx, "UPDATE spent_refresh_tokens SET retry_until=now() WHERE login_id=$1", second["loginSessionId"])
+	check(e)
+	if renew(409)["code"] != "REFRESH_RETRY_EXPIRED" {
+		t.Fatal("expected refresh delivery window to close")
+	}
 	call("GET", "/v1/me", nil, bearer, 200)
 	attempt = uuid.NewString()
 	renew(401)
@@ -182,6 +192,20 @@ func TestAuthenticationContract(t *testing.T) {
 	call("POST", "/v1/auth/logout", body, map[string]string{"DPoP": proof()}, 204)
 	bearer["Authorization"] = fmt.Sprint("Bearer ", third["accessToken"])
 	call("GET", "/v1/me", nil, bearer, 200)
+	logoutBody := map[string]any{"refreshToken": third["refreshToken"]}
+	call("POST", "/v1/auth/logout", logoutBody, map[string]string{"DPoP": proof()}, 204)
+	call("POST", "/v1/auth/logout", logoutBody, map[string]string{"DPoP": proof()}, 204)
+	call("GET", "/v1/me", nil, bearer, 401)
+	target = "https://api.example.test/v1/auth/refresh"
+	body = logoutBody
+	if renew(401)["code"] != "REAUTH_REQUIRED" {
+		t.Fatal("revoked refresh credential accepted")
+	}
+	target = endpoint
+	c = challenge()
+	attempt = uuid.NewString()
+	fourth := login(idToken(c["nonce"], "test-audience"), proof(), 200)
+	bearer["Authorization"] = fmt.Sprint("Bearer ", fourth["accessToken"])
 	call("POST", "/v1/auth/logout", nil, bearer, 204)
 	call("GET", "/v1/me", nil, bearer, 401)
 }
