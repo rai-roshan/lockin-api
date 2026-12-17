@@ -40,6 +40,11 @@ verify:
     for _ in $(seq 1 30); do
         status=$(curl -s --max-time 2 -o "$body" -w '%{http_code}' "http://$endpoint/v1/me") || status=
         if [ "$status" = 401 ] && grep -q '"code":"INVALID_LOGIN"' "$body"; then
+            status=$(curl -s --max-time 2 -o "$body" -w '%{http_code}' "http://$endpoint/v1/focus-categories") || status=
+            if [ "$status" != 401 ] || ! grep -q '"code":"INVALID_LOGIN"' "$body"; then
+                sleep 1
+                continue
+            fi
             echo "API ready at http://$endpoint"
             exit 0
         fi

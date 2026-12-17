@@ -10,12 +10,13 @@ import (
 )
 
 type FocusSummary struct {
-	ID       uuid.UUID `json:"id"`
-	Name     string    `json:"name"`
-	Start    time.Time `json:"startedAt"`
-	End      time.Time `json:"endedAt"`
-	Duration int       `json:"durationSeconds"`
-	Reason   string    `json:"completionReason"`
+	ID         uuid.UUID  `json:"id"`
+	Name       string     `json:"name"`
+	Start      time.Time  `json:"startedAt"`
+	End        time.Time  `json:"endedAt"`
+	Duration   int        `json:"durationSeconds"`
+	Reason     string     `json:"completionReason"`
+	CategoryID *uuid.UUID `json:"categoryId"`
 }
 
 type FocusPage struct {
@@ -56,7 +57,7 @@ func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor stri
 	}
 	rows, err := s.db.Query(ctx, `
         SELECT f.id,f.name,f.started_at,f.ended_at,f.duration_seconds,
-               COALESCE(f.completion_reason,e.payload->>'action')
+               COALESCE(f.completion_reason,e.payload->>'action'), f.category_id
         FROM focus_sessions f
         LEFT JOIN session_events e ON f.completion_reason IS NULL AND e.owner_id=f.owner_id
             AND e.session_id=f.id AND e.sequence=2
@@ -71,7 +72,7 @@ func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor stri
 	page.Sessions = make([]FocusSummary, 0)
 	for rows.Next() {
 		var item FocusSummary
-		if err = rows.Scan(&item.ID, &item.Name, &item.Start, &item.End, &item.Duration, &item.Reason); err != nil {
+		if err = rows.Scan(&item.ID, &item.Name, &item.Start, &item.End, &item.Duration, &item.Reason, &item.CategoryID); err != nil {
 			return page, err
 		}
 		item.Start = item.Start.UTC()

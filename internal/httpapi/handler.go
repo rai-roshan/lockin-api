@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+type created struct{ body any }
+
 type endpoint func(*http.Request) (any, error)
 
 func wrap(fn endpoint) http.HandlerFunc {
@@ -34,9 +36,11 @@ func wrap(fn endpoint) http.HandlerFunc {
 				switch f {
 				case auth.Invalid:
 					status = 400
-				case auth.InvalidBatch:
+				case auth.InvalidBatch, auth.InvalidCategory:
 					status = 422
-				case auth.SessionConflict, auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
+				case auth.CategoryNotFound:
+					status = http.StatusNotFound
+				case auth.CategoryConflict, auth.SessionConflict, auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
 					status = 409
 				default:
 					status = 401
@@ -48,6 +52,10 @@ func wrap(fn endpoint) http.HandlerFunc {
 		if e == nil && result == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if response, ok := result.(created); ok {
+			w.WriteHeader(http.StatusCreated)
+			result = response.body
 		}
 		json.NewEncoder(w).Encode(result)
 	}
@@ -129,5 +137,6 @@ func New(s *auth.Service) http.Handler {
 		q := r.URL.Query()
 		return s.FocusHistory(r.Context(), token, q.Get("from"), q.Get("to"), q.Get("cursor"))
 	}))
+	registerCategoryRoutes(m, s)
 	return m
 }

@@ -16,12 +16,13 @@ const InvalidBatch Fault = "INVALID_SESSION_BATCH"
 const SessionConflict Fault = "SESSION_CONFLICT"
 
 type FocusEvent struct {
-	ID        uuid.UUID `json:"id"`
-	Sequence  int       `json:"sequence"`
-	Action    string    `json:"action"`
-	Timestamp time.Time `json:"timestamp"`
-	Name      *string   `json:"name,omitempty"`
-	Duration  *int64    `json:"durationSeconds,omitempty"`
+	ID         uuid.UUID  `json:"id"`
+	Sequence   int        `json:"sequence"`
+	Action     string     `json:"action"`
+	Timestamp  time.Time  `json:"timestamp"`
+	Name       *string    `json:"name,omitempty"`
+	Duration   *int64     `json:"durationSeconds,omitempty"`
+	CategoryID *uuid.UUID `json:"categoryId,omitempty"`
 }
 type Batch struct {
 	Events []FocusEvent `json:"events"`
@@ -45,7 +46,8 @@ func (b Batch) valid() bool {
 	if a.Name == nil || strings.TrimSpace(*a.Name) == "" || utf8.RuneCountInString(*a.Name) > 1024 || strings.ContainsRune(*a.Name, 0) {
 		return false
 	}
-	if z.Name != nil || z.Duration != nil || a.Duration == nil {
+	if z.Name != nil || z.Duration != nil || z.CategoryID != nil || a.Duration == nil ||
+		(a.CategoryID != nil && *a.CategoryID == uuid.Nil) {
 		return false
 	}
 	seconds := *a.Duration
@@ -76,25 +78,9 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 		return receipt, err
 	}
 	defer tx.Rollback(ctx)
-	// Acquire the account lock before the login lock, as in sign-in.
-	var owner string
-	err = tx.QueryRow(ctx, `SELECT u.id FROM users u JOIN logins l ON l.user_id=u.id WHERE l.access_hash=$1 FOR UPDATE OF u`, digest(token)).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return receipt, Unauthorized
-	}
+	owner, err := lockFocusOwner(ctx, tx, token)
 	if err != nil {
 		return receipt, err
-	}
-	var expired bool
-	err = tx.QueryRow(ctx, `SELECT access_until<=clock_timestamp() FROM logins WHERE user_id=$1 AND access_hash=$2 AND active AND refresh_until>clock_timestamp() FOR UPDATE`, owner, digest(token)).Scan(&expired)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return receipt, Unauthorized
-	}
-	if err != nil {
-		return receipt, err
-	}
-	if expired {
-		return receipt, Expired
 	}
 	a, z := batch.Events[0], batch.Events[1]
 	a.Timestamp = a.Timestamp.UTC()
@@ -122,8 +108,18 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 		if collision {
 			return receipt, SessionConflict
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array($10::jsonb,$11::jsonb)::text,'UTF8')))`, owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration, z.Action, a.ID, z.ID, pa, pz)
+		if a.CategoryID != nil {
+			var owned bool
+			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_id=$1 AND id=$2)", owner, *a.CategoryID).Scan(&owned)
+			if err != nil {
+				return receipt, err
+			}
+			if !owned {
+				return receipt, InvalidBatch
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint,category_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array($10::jsonb,$11::jsonb)::text,'UTF8')),$12)`, owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration, z.Action, a.ID, z.ID, pa, pz, a.CategoryID)
 		if err != nil {
 			return receipt, err
 		}
@@ -133,4 +129,28 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array(
 		}
 	}
 	return Receipt{id, []uuid.UUID{a.ID, z.ID}}, tx.Commit(ctx)
+}
+
+func lockFocusOwner(ctx context.Context, tx pgx.Tx, token string) (string, error) {
+	// Acquire the account lock before the login lock, as in sign-in.
+	var owner string
+	err := tx.QueryRow(ctx, `SELECT u.id FROM users u JOIN logins l ON l.user_id=u.id WHERE l.access_hash=$1 FOR UPDATE OF u`, digest(token)).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", Unauthorized
+	}
+	if err != nil {
+		return "", err
+	}
+	var expired bool
+	err = tx.QueryRow(ctx, `SELECT access_until<=clock_timestamp() FROM logins WHERE user_id=$1 AND access_hash=$2 AND active AND refresh_until>clock_timestamp() FOR UPDATE`, owner, digest(token)).Scan(&expired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", Unauthorized
+	}
+	if err != nil {
+		return "", err
+	}
+	if expired {
+		return "", Expired
+	}
+	return owner, nil
 }

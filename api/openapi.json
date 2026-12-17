@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LOCK IN API",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/v1/auth/challenge": {
@@ -461,6 +461,10 @@
                               "minimum": 60,
                               "multipleOf": 60,
                               "maximum": 2147483640
+                            },
+                            "categoryId": {
+                              "type": "string",
+                              "format": "uuid"
                             }
                           },
                           "required": [
@@ -515,23 +519,48 @@
                   "events"
                 ]
               },
-              "example": {
-                "events": [
-                  {
-                    "id": "00000000-0000-4000-8000-000000000001",
-                    "sequence": 1,
-                    "action": "create_start",
-                    "timestamp": "2026-12-15T10:00:00Z",
-                    "name": "Study",
-                    "durationSeconds": 60
-                  },
-                  {
-                    "id": "00000000-0000-4000-8000-000000000002",
-                    "sequence": 2,
-                    "action": "end",
-                    "timestamp": "2026-12-15T10:01:00Z"
+              "examples": {
+                "legacy": {
+                  "value": {
+                    "events": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000001",
+                        "sequence": 1,
+                        "action": "create_start",
+                        "timestamp": "2026-12-15T10:00:00Z",
+                        "name": "Study",
+                        "durationSeconds": 60
+                      },
+                      {
+                        "id": "00000000-0000-4000-8000-000000000002",
+                        "sequence": 2,
+                        "action": "end",
+                        "timestamp": "2026-12-15T10:01:00Z"
+                      }
+                    ]
                   }
-                ]
+                },
+                "categorized": {
+                  "value": {
+                    "events": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000001",
+                        "sequence": 1,
+                        "action": "create_start",
+                        "timestamp": "2026-12-15T10:00:00Z",
+                        "name": "Reading",
+                        "durationSeconds": 60,
+                        "categoryId": "63ab499e-eb82-4302-8bfd-010590e9485d"
+                      },
+                      {
+                        "id": "00000000-0000-4000-8000-000000000002",
+                        "sequence": 2,
+                        "action": "end",
+                        "timestamp": "2026-12-15T10:01:00Z"
+                      }
+                    ]
+                  }
+                }
               }
             }
           }
@@ -615,7 +644,7 @@
             }
           }
         },
-        "description": "Send create_start followed by end at the scheduled deadline, or finish_early from start up to but excluding the deadline. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. An identical retry returns the original event IDs."
+        "description": "Send create_start followed by end at the scheduled deadline, or finish_early from start up to but excluding the deadline. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. An identical retry returns the original event IDs. The start event may include categoryId. Name remains the immutable start-time snapshot. An owned archived category is accepted for queued uploads."
       }
     },
     "/v1/focus-sessions": {
@@ -676,7 +705,8 @@
                           "startedAt",
                           "endedAt",
                           "durationSeconds",
-                          "completionReason"
+                          "completionReason",
+                          "categoryId"
                         ],
                         "properties": {
                           "id": {
@@ -703,6 +733,11 @@
                               "end",
                               "finish_early"
                             ]
+                          },
+                          "categoryId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
                           }
                         }
                       }
@@ -720,7 +755,8 @@
                       "startedAt": "2026-12-15T09:00:00Z",
                       "endedAt": "2026-12-15T09:15:00Z",
                       "durationSeconds": 1500,
-                      "completionReason": "finish_early"
+                      "completionReason": "finish_early",
+                      "categoryId": null
                     }
                   ]
                 }
@@ -749,6 +785,341 @@
           },
           "503": {
             "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/focus-categories": {
+      "get": {
+        "operationId": "ListFocusCategories",
+        "description": "List categories owned by the authenticated account, sorted by name and ID.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "includeArchived",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Category list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FocusCategory"
+                      }
+                    }
+                  },
+                  "required": [
+                    "categories"
+                  ]
+                },
+                "example": {
+                  "categories": [
+                    {
+                      "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+                      "name": "Reading",
+                      "createdAt": "2026-12-15T09:00:00Z",
+                      "updatedAt": "2026-12-15T09:00:00Z",
+                      "archivedAt": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid login or expired access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_CATEGORY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "CreateFocusCategory",
+        "description": "Reuse the same client-generated ID and trimmed name on retry. Active names are unique within an account, ignoring case.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ]
+              },
+              "example": {
+                "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+                "name": "Reading"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusCategory"
+                },
+                "example": {
+                  "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+                  "name": "Reading",
+                  "createdAt": "2026-12-15T09:00:00Z",
+                  "updatedAt": "2026-12-15T09:00:00Z",
+                  "archivedAt": null
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Existing ID and matching name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusCategory"
+                },
+                "example": {
+                  "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+                  "name": "Reading",
+                  "createdAt": "2026-12-15T09:00:00Z",
+                  "updatedAt": "2026-12-15T09:00:00Z",
+                  "archivedAt": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid login or expired access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_CATEGORY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CATEGORY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/focus-categories/{categoryId}": {
+      "patch": {
+        "operationId": "UpdateFocusCategory",
+        "description": "Rename or archive a category. Repeating an archive is safe. Archiving preserves session links.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "categoryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "archived": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "archived"
+                    ]
+                  }
+                ]
+              },
+              "example": {
+                "archived": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusCategory"
+                },
+                "example": {
+                  "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+                  "name": "Reading",
+                  "createdAt": "2026-12-15T09:00:00Z",
+                  "updatedAt": "2026-12-15T10:00:00Z",
+                  "archivedAt": "2026-12-15T10:00:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid login or expired access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_CATEGORY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CATEGORY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CATEGORY_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": {
@@ -928,6 +1299,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "FocusCategory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "archivedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "updatedAt",
+          "archivedAt"
+        ]
       }
     },
     "securitySchemes": {

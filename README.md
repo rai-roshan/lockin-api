@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.5.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.6.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 ## Run locally on Colima
 
@@ -76,3 +76,12 @@ Tests use synthetic identity tokens. Real Google nonce propagation and configure
 ## Session history rollout
 
 Deploy the API before the iOS outbox upgrade. Migration 005 backs up retry evidence on each completed session, and the API continues populating the legacy event table for rollback compatibility. The history endpoint accepts a bounded UTC interval and an optional cursor. Each page belongs to the authenticated account. Retire the server event table in a later migration after deployment and rollback verification.
+
+## Focus categories
+
+Use the authenticated category collection to list or create a category. Use
+`PATCH /v1/focus-categories/{categoryId}` to rename or archive it. The iPhone
+includes the category ID and its start-time name snapshot on `create_start`.
+Legacy uploads can omit the ID. Migration 006 adds the category foreign key
+without rewriting session names, event IDs, or retry fingerprints. Deploy the
+API and migration before releasing the category picker.
