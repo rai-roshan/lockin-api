@@ -18,7 +18,16 @@ import (
 	"lockin-api/internal/httpapi"
 )
 
-func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
+type categoryHarness struct {
+	db     *pgxpool.Pool
+	svc    *auth.Service
+	login  func() string
+	call   func(method, path, token string, body any) *httptest.ResponseRecorder
+	expect func(w *httptest.ResponseRecorder, status int, code string)
+}
+
+func newCategoryHarness(t *testing.T) categoryHarness {
+	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("set TEST_DATABASE_URL")
@@ -28,7 +37,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 	if err = auth.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +58,6 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 		}
 		return token
 	}
-	owner, other := login(), login()
 	handler := httpapi.New(svc)
 	call := func(method, path, token string, body any) *httptest.ResponseRecorder {
 		var encoded bytes.Buffer
@@ -77,6 +85,13 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 			}
 		}
 	}
+	return categoryHarness{db, svc, login, call, expect}
+}
+
+func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
+	h := newCategoryHarness(t)
+	ctx, svc, call, expect := context.Background(), h.svc, h.call, h.expect
+	owner, other := h.login(), h.login()
 	const collection = "/v1/focus-categories"
 	categoryID := uuid.New()
 	resource := collection + "/" + categoryID.String()
@@ -137,5 +152,116 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	got := history.Sessions[0]
 	if got.CategoryID == nil || *got.CategoryID != categoryID || got.Name != "Reading" {
 		t.Fatalf("history lost category or snapshot: %+v", got)
+	}
+}
+
+func TestFocusCategoryColors(t *testing.T) {
+	h := newCategoryHarness(t)
+	ctx, call, expect := context.Background(), h.call, h.expect
+	owner := h.login()
+	const collection = "/v1/focus-categories"
+	decodeCategory := func(w *httptest.ResponseRecorder) auth.FocusCategory {
+		t.Helper()
+		var c auth.FocusCategory
+		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil {
+			t.Fatalf("bad category body: %s", w.Body)
+		}
+		return c
+	}
+
+	// Without a colour the category is blue.
+	plainID := uuid.NewString()
+	plain := call(http.MethodPost, collection, owner, map[string]string{"id": plainID, "name": "Plain"})
+	expect(plain, 201, "")
+	if c := decodeCategory(plain); c.Color != "blue" {
+		t.Fatalf("default colour = %q, want blue", c.Color)
+	}
+
+	// With a colour, and retries with the same and a different colour.
+	tealID := uuid.NewString()
+	tealBody := map[string]string{"id": tealID, "name": "Study", "color": "teal"}
+	teal := call(http.MethodPost, collection, owner, tealBody)
+	expect(teal, 201, "")
+	if c := decodeCategory(teal); c.Color != "teal" {
+		t.Fatalf("created colour = %q, want teal", c.Color)
+	}
+	retry := call(http.MethodPost, collection, owner, tealBody)
+	expect(retry, 200, "")
+	if retry.Body.String() != teal.Body.String() {
+		t.Fatal("same-colour retry changed the resource")
+	}
+	expect(call(http.MethodPost, collection, owner, map[string]string{"id": tealID, "name": "Study", "color": "pink"}), 409, "CATEGORY_CONFLICT")
+	expect(call(http.MethodPost, collection, owner, map[string]string{"id": tealID, "name": "Study"}), 409, "CATEGORY_CONFLICT")
+
+	// Unknown palette keys are rejected.
+	for _, bad := range []any{"magenta", "Blue", "#324FC0", 3} {
+		expect(call(http.MethodPost, collection, owner, map[string]any{"id": uuid.NewString(), "name": "Bad", "color": bad}), 422, "INVALID_CATEGORY")
+	}
+	resource := collection + "/" + tealID
+	for _, bad := range []any{"magenta", ""} {
+		expect(call(http.MethodPatch, resource, owner, map[string]any{"color": bad}), 422, "INVALID_CATEGORY")
+	}
+	expect(call(http.MethodPatch, resource, owner, map[string]any{}), 422, "INVALID_CATEGORY")
+
+	// PATCH colour only, then name and colour together.
+	before := decodeCategory(teal)
+	time.Sleep(10 * time.Millisecond)
+	recoloured := call(http.MethodPatch, resource, owner, map[string]string{"color": "purple"})
+	expect(recoloured, 200, "")
+	c := decodeCategory(recoloured)
+	if c.Color != "purple" || c.Name != "Study" || !c.UpdatedAt.After(before.UpdatedAt) {
+		t.Fatalf("colour patch: %+v", c)
+	}
+	same := call(http.MethodPatch, resource, owner, map[string]string{"color": "purple"})
+	expect(same, 200, "")
+	if same.Body.String() != recoloured.Body.String() {
+		t.Fatal("same-colour patch changed updatedAt")
+	}
+	both := call(http.MethodPatch, resource, owner, map[string]string{"name": "Deep work", "color": "green"})
+	expect(both, 200, "")
+	if c := decodeCategory(both); c.Color != "green" || c.Name != "Deep work" {
+		t.Fatalf("name and colour patch: %+v", c)
+	}
+	renamed := call(http.MethodPatch, resource, owner, map[string]string{"name": "Deep work 2"})
+	expect(renamed, 200, "")
+	if c := decodeCategory(renamed); c.Color != "green" {
+		t.Fatalf("rename lost colour: %+v", c)
+	}
+
+	// Archiving cannot be combined with a colour change, and keeps the colour.
+	expect(call(http.MethodPatch, resource, owner, map[string]any{"archived": true, "color": "red"}), 422, "INVALID_CATEGORY")
+	archived := call(http.MethodPatch, resource, owner, map[string]bool{"archived": true})
+	expect(archived, 200, "")
+	if c := decodeCategory(archived); c.Color != "green" || c.ArchivedAt == nil {
+		t.Fatalf("archive changed colour: %+v", c)
+	}
+
+	// Rows written before the colour column existed read as blue.
+	var ownerID uuid.UUID
+	hash := sha256.Sum256([]byte(owner))
+	if err := h.db.QueryRow(ctx, "SELECT user_id FROM logins WHERE access_hash=$1", hash[:]).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	legacyID := uuid.New()
+	if _, err := h.db.Exec(ctx, "INSERT INTO focus_categories(owner_id,id,name) VALUES($1,$2,'Legacy')", ownerID, legacyID); err != nil {
+		t.Fatal(err)
+	}
+	var listed struct{ Categories []auth.FocusCategory }
+	w := call(http.MethodGet, collection+"?includeArchived=true", owner, nil)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listed) != nil {
+		t.Fatalf("list: %s", w.Body)
+	}
+	colours := map[string]string{}
+	for _, c := range listed.Categories {
+		colours[c.ID.String()] = c.Color
+	}
+	want := map[string]string{plainID: "blue", tealID: "green", legacyID.String(): "blue"}
+	for id, colour := range want {
+		if colours[id] != colour {
+			t.Fatalf("category %s colour = %q, want %q (list %s)", id, colours[id], colour, w.Body)
+		}
+	}
+	if _, err := h.db.Exec(ctx, "UPDATE focus_categories SET color='magenta' WHERE owner_id=$1 AND id=$2", ownerID, legacyID); err == nil {
+		t.Fatal("database accepted an unknown colour")
 	}
 }
