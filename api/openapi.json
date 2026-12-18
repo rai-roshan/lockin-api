@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LOCK IN API",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "paths": {
     "/v1/auth/challenge": {
@@ -840,6 +840,7 @@
                     {
                       "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
                       "name": "Reading",
+                      "color": "teal",
                       "createdAt": "2026-12-15T09:00:00Z",
                       "updatedAt": "2026-12-15T09:00:00Z",
                       "archivedAt": null
@@ -883,7 +884,7 @@
       },
       "post": {
         "operationId": "CreateFocusCategory",
-        "description": "Reuse the same client-generated ID and trimmed name on retry. Active names are unique within an account, ignoring case.",
+        "description": "Reuse the same client-generated ID, trimmed name and colour on retry. Active names are unique within an account, ignoring case. Colour defaults to blue.",
         "security": [
           {
             "bearer": []
@@ -905,6 +906,9 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80
+                  },
+                  "color": {
+                    "$ref": "#/components/schemas/CategoryColor"
                   }
                 },
                 "required": [
@@ -914,7 +918,8 @@
               },
               "example": {
                 "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
-                "name": "Reading"
+                "name": "Reading",
+                "color": "teal"
               }
             }
           }
@@ -930,6 +935,7 @@
                 "example": {
                   "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
                   "name": "Reading",
+                  "color": "teal",
                   "createdAt": "2026-12-15T09:00:00Z",
                   "updatedAt": "2026-12-15T09:00:00Z",
                   "archivedAt": null
@@ -938,7 +944,7 @@
             }
           },
           "200": {
-            "description": "Existing ID and matching name",
+            "description": "Existing ID with matching name and colour",
             "content": {
               "application/json": {
                 "schema": {
@@ -947,6 +953,7 @@
                 "example": {
                   "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
                   "name": "Reading",
+                  "color": "teal",
                   "createdAt": "2026-12-15T09:00:00Z",
                   "updatedAt": "2026-12-15T09:00:00Z",
                   "archivedAt": null
@@ -985,7 +992,7 @@
             }
           },
           "409": {
-            "description": "CATEGORY_CONFLICT",
+            "description": "CATEGORY_CONFLICT (active name taken, or existing ID with a different name or colour)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1000,7 +1007,7 @@
     "/v1/focus-categories/{categoryId}": {
       "patch": {
         "operationId": "UpdateFocusCategory",
-        "description": "Rename or archive a category. Repeating an archive is safe. Archiving preserves session links.",
+        "description": "Rename and/or recolour a category, or archive it. Archiving cannot be combined with other changes. Repeating an archive is safe. Archiving preserves session links and colour. updatedAt changes only when the name or colour actually changes, or on the first archive.",
         "security": [
           {
             "bearer": []
@@ -1026,16 +1033,17 @@
                   {
                     "type": "object",
                     "additionalProperties": false,
+                    "minProperties": 1,
                     "properties": {
                       "name": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 80
+                      },
+                      "color": {
+                        "$ref": "#/components/schemas/CategoryColor"
                       }
-                    },
-                    "required": [
-                      "name"
-                    ]
+                    }
                   },
                   {
                     "type": "object",
@@ -1054,8 +1062,23 @@
                   }
                 ]
               },
-              "example": {
-                "archived": true
+              "examples": {
+                "recolour": {
+                  "value": {
+                    "color": "purple"
+                  }
+                },
+                "rename": {
+                  "value": {
+                    "name": "Deep work",
+                    "color": "purple"
+                  }
+                },
+                "archive": {
+                  "value": {
+                    "archived": true
+                  }
+                }
               }
             }
           }
@@ -1071,6 +1094,7 @@
                 "example": {
                   "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
                   "name": "Reading",
+                  "color": "teal",
                   "createdAt": "2026-12-15T09:00:00Z",
                   "updatedAt": "2026-12-15T10:00:00Z",
                   "archivedAt": "2026-12-15T10:00:00Z"
@@ -1313,6 +1337,9 @@
             "minLength": 1,
             "maxLength": 80
           },
+          "color": {
+            "$ref": "#/components/schemas/CategoryColor"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -1330,10 +1357,25 @@
         "required": [
           "id",
           "name",
+          "color",
           "createdAt",
           "updatedAt",
           "archivedAt"
         ]
+      },
+      "CategoryColor": {
+        "type": "string",
+        "enum": [
+          "blue",
+          "green",
+          "orange",
+          "red",
+          "purple",
+          "teal",
+          "pink",
+          "graphite"
+        ],
+        "description": "Palette key. The client maps each key to its own accent colour; unknown keys should fall back to blue."
       }
     },
     "securitySchemes": {

@@ -32,13 +32,14 @@ func registerCategoryRoutes(m *http.ServeMux, s *auth.Service) {
 	}))
 	m.HandleFunc("POST /v1/focus-categories", categoryEndpoint(func(r *http.Request, token string) (any, error) {
 		var body struct {
-			ID   uuid.UUID `json:"id"`
-			Name string    `json:"name"`
+			ID    uuid.UUID `json:"id"`
+			Name  string    `json:"name"`
+			Color string    `json:"color"`
 		}
 		if decode(r, &body) != nil {
 			return nil, auth.InvalidCategory
 		}
-		category, inserted, err := s.CreateFocusCategory(r.Context(), token, body.ID, body.Name)
+		category, inserted, err := s.CreateFocusCategory(r.Context(), token, body.ID, body.Name, body.Color)
 		if inserted && err == nil {
 			return created{category}, nil
 		}
@@ -48,11 +49,13 @@ func registerCategoryRoutes(m *http.ServeMux, s *auth.Service) {
 		id, err := uuid.Parse(r.PathValue("categoryId"))
 		var body struct {
 			Name     *string `json:"name"`
+			Color    *string `json:"color"`
 			Archived *bool   `json:"archived"`
 		}
-		if err != nil || decode(r, &body) != nil || (body.Archived != nil && (!*body.Archived || body.Name != nil)) {
+		if err != nil || decode(r, &body) != nil ||
+			(body.Archived != nil && (!*body.Archived || body.Name != nil || body.Color != nil)) {
 			return nil, auth.InvalidCategory
 		}
-		return s.UpdateFocusCategory(r.Context(), token, id, body.Name, body.Archived != nil)
+		return s.UpdateFocusCategory(r.Context(), token, id, body.Name, body.Color, body.Archived != nil)
 	}))
 }
