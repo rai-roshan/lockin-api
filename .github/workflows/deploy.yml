@@ -1,0 +1,78 @@
+name: Deploy to Cloud Run
+
+# Runs after the "Authentication contract" tests pass on main, or by hand.
+on:
+  workflow_run:
+    workflows: ["Authentication contract"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  REGION: asia-south1
+  SERVICE: lockin-api
+  IMAGE: asia-south1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/lockin/lockin-api
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push image
+        id: image
+        run: |
+          set -eu
+          sha=$(git rev-parse HEAD)
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build --platform linux/amd64 -t "$IMAGE:$sha" .
+          docker push "$IMAGE:$sha"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$sha")
+          echo "ref=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        run: |
+          set -eu
+          gcloud run deploy "$SERVICE" \
+            --region "$REGION" \
+            --image "${{ steps.image.outputs.ref }}" \
+            --service-account "${{ vars.GCP_RUNTIME_SA }}" \
+            --allow-unauthenticated \
+            --port 8080 --cpu 1 --memory 512Mi \
+            --min-instances 0 --max-instances 1 \
+            --set-env-vars "LISTEN_ADDR=0.0.0.0:8080,PUBLIC_ORIGIN=${{ vars.PUBLIC_ORIGIN }},GOOGLE_AUDIENCE=${{ vars.GOOGLE_AUDIENCE }}" \
+            --set-secrets "DATABASE_URL=lockin-database-url:latest,RETRY_KEY=lockin-retry-key:latest" \
+            --quiet
+
+      - name: Smoke test
+        run: |
+          set -eu
+          body=$(mktemp)
+          for _ in $(seq 1 10); do
+            status=$(curl -s --max-time 20 -o "$body" -w '%{http_code}' "${{ vars.PUBLIC_ORIGIN }}/v1/me") || status=
+            if [ "$status" = 401 ] && grep -q '"code":"INVALID_LOGIN"' "$body"; then
+              echo "API is up at ${{ vars.PUBLIC_ORIGIN }}"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "Smoke test failed (last status: $status)" >&2
+          exit 1
