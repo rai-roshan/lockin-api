@@ -1,0 +1,84 @@
+# Production deployment (Cloud Run + Supabase)
+
+The API runs on Google Cloud Run in `asia-south1` (Mumbai) and uses Supabase's
+free Postgres plan in `ap-south-1` (Mumbai). The plan and cost comparison are in
+the "Lock In API: AWS deployment plan" doc.
+
+```
+iPhone -> https://lockin-api-649224919277.asia-south1.run.app (Cloud Run, managed TLS)
+       -> aws-0-ap-south-1.pooler.supabase.com:5432 (session pooler, TLS)
+       -> Supabase Postgres
+```
+
+## Google Cloud resources (project `lock-in-app-517807`)
+
+| Resource | Name |
+|---|---|
+| Cloud Run service | `lockin-api` (min 0, max 1 instance, 1 vCPU, 512 MiB) |
+| Artifact Registry repo | `asia-south1-docker.pkg.dev/lock-in-app-517807/lockin` |
+| Runtime service account | `lockin-api-runtime@lock-in-app-517807.iam.gserviceaccount.com` |
+| Deploy service account | `lockin-deployer@lock-in-app-517807.iam.gserviceaccount.com` |
+| Backup service account | `lockin-backup@lock-in-app-517807.iam.gserviceaccount.com` |
+| Workload Identity provider | `projects/649224919277/locations/global/workloadIdentityPools/github/providers/lockin-api` (only `rai-roshan/lockin-api`) |
+| Secrets | `lockin-database-url`, `lockin-retry-key` |
+| Backup bucket | `gs://lock-in-app-517807-lockin-backups` (30-day retention) |
+| Budget | `lock-in-app-517807-budget` (billing account is in INR), alerts at 50/90/100% |
+
+`RETRY_KEY` must stay stable: rotating it invalidates stored retry receipts.
+
+## GitHub settings
+
+Repository variables (Settings > Secrets and variables > Actions > Variables):
+
+| Variable | Value |
+|---|---|
+| `GCP_PROJECT_ID` | `lock-in-app-517807` |
+| `GCP_WIF_PROVIDER` | the Workload Identity provider above |
+| `GCP_DEPLOYER_SA` | the deploy service account email |
+| `GCP_RUNTIME_SA` | the runtime service account email |
+| `GCP_BACKUP_SA` | the backup service account email |
+| `PUBLIC_ORIGIN` | `https://lockin-api-649224919277.asia-south1.run.app` |
+| `GOOGLE_AUDIENCE` | the Web OAuth client ID |
+| `BACKUP_BUCKET` | `lock-in-app-517807-lockin-backups` |
+
+No GitHub secrets are needed: Actions authenticates to Google Cloud through
+Workload Identity Federation. Add required reviewers to the `production`
+environment if you want to approve each deploy.
+
+## Workflows
+
+- `deploy.yml` runs after the tests pass on `main` (or by hand). It builds the
+  image, pushes it tagged with the commit SHA, deploys it by digest and checks
+  that `/v1/me` answers `401 INVALID_LOGIN`. Migrations run at startup under an
+  advisory lock.
+- `backup.yml` runs every Monday at 02:00 IST and writes a `pg_dump` of the
+  `public` schema to the backup bucket.
+
+Rollback: `gcloud run services update-traffic lockin-api --region asia-south1 --to-revisions <previous-revision>=100`.
+Restore: `pg_restore --no-owner --clean --if-exists -d "$DATABASE_URL" <file>.dump`.
+
+## One-time Supabase setup
+
+1. Turn off the Data API (Project settings > Data API): the app only connects
+   through Postgres, and this keeps tables in `public` off the REST/GraphQL API.
+2. Create the app role. In the SQL editor, with a URL-safe password:
+   ```sql
+   create role lockin login password '<password>';
+   grant usage, create on schema public to lockin;
+   ```
+3. Store the connection string without echoing the password:
+   ```sh
+   printf 'lockin DB password: '; read -rs PW; echo
+   printf 'postgres://lockin.idvrfmxffhmwggzqhqkm:%s@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require' "$PW" |
+     gcloud secrets create lockin-database-url --project lock-in-app-517807 \
+       --replication-policy=user-managed --locations=asia-south1 --data-file=-
+   unset PW
+   ```
+4. Let the runtime and backup accounts read it:
+   ```sh
+   for sa in lockin-api-runtime lockin-backup; do
+     gcloud secrets add-iam-policy-binding lockin-database-url --project lock-in-app-517807 \
+       --member="serviceAccount:$sa@lock-in-app-517807.iam.gserviceaccount.com" \
+       --role=roles/secretmanager.secretAccessor
+   done
+   ```
