@@ -1,6 +1,15 @@
 # LOCK IN API
 Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.7.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
+## Production
+
+Production runs on Google Cloud Run in `asia-south1` (Mumbai) at
+`https://lockin-api-649224919277.asia-south1.run.app`, with Supabase's free
+Postgres in Mumbai. GitHub Actions deploys each green commit on `main`
+(`deploy.yml`) and takes a weekly `pg_dump` backup (`backup.yml`). See
+[deploy/README.md](deploy/README.md) for the resources, repository variables,
+rollback and restore steps.
+
 ## Run locally on Colima
 
 Install the Docker CLI, Colima, Compose, and the recipe runner with
@@ -43,9 +52,11 @@ If you copied `.env.example` manually, fill in `POSTGRES_PASSWORD` and
 `openssl rand -base64 32` respectively.
 
 For real Google sign-in, set `GOOGLE_AUDIENCE` to the backend OAuth client ID.
-For iPhone testing, expose the loopback API through a reachable HTTPS proxy
-and set `PUBLIC_ORIGIN` to that HTTPS origin. The DPoP proof must use the same
-origin. Leave both host bindings on loopback for this local stack.
+For iPhone testing against this local stack, expose the loopback API through a
+reachable HTTPS proxy and set `PUBLIC_ORIGIN` to that HTTPS origin. The DPoP
+proof must use the same origin. Leave both host bindings on loopback for this
+local stack. A signed iPhone build can also point at the production origin
+above, which needs no tunnel.
 
 ## Run Go directly
 Install Go 1.26+ and start PostgreSQL 17. Create a dedicated database and configure a role that can create tables. From the repository root:
@@ -85,3 +96,13 @@ includes the category ID and its start-time name snapshot on `create_start`.
 Legacy uploads can omit the ID. Migration 006 adds the category foreign key
 without rewriting session names, event IDs, or retry fingerprints. Deploy the
 API and migration before releasing the category picker.
+
+Each category has a `color` palette key: `blue`, `green`, `orange`, `red`,
+`purple`, `teal`, `pink` or `graphite`. The server stores only the key and the
+app owns the shades. `color` is optional on create and defaults to `blue`.
+PATCH accepts `name`, `color` or both, or `archived: true` on its own. An
+unknown key returns `422 INVALID_CATEGORY`. A create retry with the same ID but
+a different name or colour returns `409 CATEGORY_CONFLICT`. Migration 007 adds
+the column and sets existing categories to `blue`. Older app builds keep
+working because they never send `color` and ignore it in responses. Deploy the
+API before the app build that sends colours.
