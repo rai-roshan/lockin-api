@@ -106,3 +106,42 @@ a different name or colour returns `409 CATEGORY_CONFLICT`. Migration 007 adds
 the column and sets existing categories to `blue`. Older app builds keep
 working because they never send `color` and ignore it in responses. Deploy the
 API before the app build that sends colours.
+
+## Session feedback
+
+After a session ends, the app can ask "How did that session feel?". Send the
+answer with `POST /v1/focus-sessions/{sessionId}/feedback` and a body of
+`{"mood": "neutral" | "good" | "great", "submittedAt": "<RFC 3339>"}`. The
+session must already be uploaded. Feedback is write-once:
+
+| Outcome | Response |
+|---|---|
+| First answer saved | `201` with the stored feedback |
+| Same mood sent again | `200` with the original feedback |
+| A different mood is already saved | `409 FEEDBACK_EXISTS` |
+| Session not uploaded, or another account's | `404 SESSION_NOT_FOUND` |
+| Unknown mood, bad session ID, or `submittedAt` before the session start or more than 5 minutes ahead of the server | `422 INVALID_FEEDBACK` |
+
+`GET /v1/focus-sessions` includes `mood` on sessions that have feedback.
+Migration 008 adds `focus_session_feedback`, one optional row per session,
+keyed by `(owner_id, session_id)` and deleted with its session.
+
+## Schema migrations
+
+Migrations live in `internal/auth/migrations` and run in order at startup,
+each in a transaction, under an advisory lock. Applied versions are recorded in
+`schema_versions`.
+
+| Migration | Adds |
+|---|---|
+| 001 | `users`, `auth_identities`, `logins` (one active per user), `challenges`, `proofs` |
+| 002 | Refresh rotation: `logins.absolute_until`, `spent_refresh_tokens` |
+| 003 | `focus_sessions` and the legacy `session_events` |
+| 004 | Allows a zero-length early finish (`ended_at >= started_at`) |
+| 005 | Retry evidence on `focus_sessions` (completion reason, event IDs, fingerprint) and the history index |
+| 006 | `focus_categories` and `focus_sessions.category_id` |
+| 007 | `focus_categories.color` |
+| 008 | `focus_session_feedback` |
+
+The entity relationships, sync flow and design decisions are in the "Phase 1 |
+Engineering Design Doc" tab of the Lock In design doc.
