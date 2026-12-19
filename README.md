@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.7.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.8.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 ## Production
 
