@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.9.1"
+  "version": "0.10.0"
  },
  "paths": {
   "/v1/auth/google": {
@@ -1075,6 +1075,130 @@
      }
     }
    }
+  },
+  "/v1/sync": {
+   "post": {
+    "operationId": "sync",
+    "summary": "Upload several finished sessions and mood answers in one call",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "sessions": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+           "$ref": "#/components/schemas/SyncSessionInput"
+          }
+         },
+         "feedback": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+           "$ref": "#/components/schemas/SyncFeedbackInput"
+          }
+         }
+        }
+       },
+       "example": {
+        "sessions": [
+         {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "events": [
+           {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "sequence": 1,
+            "action": "create_start",
+            "timestamp": "2026-12-15T09:00:00Z",
+            "name": "Reading",
+            "durationSeconds": 600
+           },
+           {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "sequence": 2,
+            "action": "end",
+            "timestamp": "2026-12-15T09:10:00Z"
+           }
+          ]
+         }
+        ],
+        "feedback": [
+         {
+          "sessionId": "00000000-0000-4000-8000-000000000003",
+          "mood": "great",
+          "submittedAt": "2026-12-15T09:11:00Z"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Per-item results",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncResult"
+        },
+        "example": {
+         "sessions": [
+          {
+           "id": "00000000-0000-4000-8000-000000000003",
+           "status": "ok"
+          }
+         ],
+         "feedback": [
+          {
+           "sessionId": "00000000-0000-4000-8000-000000000003",
+           "status": "ok"
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "SYNC_TOO_LARGE: more than 25 sessions or 25 feedback items",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1243,6 +1367,186 @@
      }
     },
     "additionalProperties": false
+   },
+   "SyncSessionInput": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "events": {
+      "type": "array",
+      "items": {
+       "oneOf": [
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "sequence": {
+           "type": "integer",
+           "enum": [
+            1
+           ]
+          },
+          "action": {
+           "type": "string",
+           "enum": [
+            "create_start"
+           ]
+          },
+          "timestamp": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "name": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 1024
+          },
+          "durationSeconds": {
+           "type": "integer",
+           "minimum": 60,
+           "multipleOf": 60,
+           "maximum": 2147483640
+          },
+          "categoryId": {
+           "type": "string",
+           "format": "uuid"
+          }
+         },
+         "required": [
+          "id",
+          "sequence",
+          "action",
+          "timestamp",
+          "name",
+          "durationSeconds"
+         ]
+        },
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "sequence": {
+           "type": "integer",
+           "enum": [
+            2
+           ]
+          },
+          "action": {
+           "type": "string",
+           "enum": [
+            "end",
+            "finish_early"
+           ]
+          },
+          "timestamp": {
+           "type": "string",
+           "format": "date-time"
+          }
+         },
+         "required": [
+          "id",
+          "sequence",
+          "action",
+          "timestamp"
+         ]
+        }
+       ]
+      },
+      "minItems": 2,
+      "maxItems": 2
+     }
+    },
+    "required": [
+     "id",
+     "events"
+    ]
+   },
+   "SyncFeedbackInput": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "mood": {
+      "$ref": "#/components/schemas/Mood"
+     },
+     "submittedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the person answered, on the phone's clock. Must not be before the session started; stored as sent."
+     }
+    },
+    "required": [
+     "sessionId",
+     "mood",
+     "submittedAt"
+    ]
+   },
+   "SyncResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "sessions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "id": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "status": {
+         "type": "string",
+         "description": "\"ok\", or a fault code such as SESSION_CONFLICT or INVALID_SESSION_BATCH"
+        }
+       },
+       "required": [
+        "id",
+        "status"
+       ]
+      }
+     },
+     "feedback": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "sessionId": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "status": {
+         "type": "string",
+         "description": "\"ok\", or a fault code such as FEEDBACK_EXISTS, INVALID_FEEDBACK or SESSION_NOT_FOUND"
+        }
+       },
+       "required": [
+        "sessionId",
+        "status"
+       ]
+      }
+     }
+    },
+    "required": [
+     "sessions",
+     "feedback"
+    ]
    }
   },
   "securitySchemes": {

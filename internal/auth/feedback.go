@@ -44,8 +44,21 @@ func (s *Service) SubmitFeedback(ctx context.Context, userID, session, mood stri
 	if err != nil {
 		return result, false, err
 	}
+	result, inserted, err := applyFeedback(ctx, tx, owner, id, mood, submitted)
+	if err != nil {
+		return result, inserted, err
+	}
+	return result, inserted, tx.Commit(ctx)
+}
+
+// applyFeedback stores one validated answer within an open transaction or savepoint, under a held
+// owner lock. It is shared by the single-session endpoint and the bulk /v1/sync endpoint, and does
+// not begin or commit the transaction itself. A mood co-submitted with its session in /v1/sync
+// finds the session row already present, because sessions are applied before feedback.
+func applyFeedback(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID, mood string, submitted time.Time) (SessionFeedback, bool, error) {
+	var result SessionFeedback
 	var started time.Time
-	err = tx.QueryRow(ctx, "SELECT started_at FROM focus_sessions WHERE owner_id=$1 AND id=$2", owner, id).Scan(&started)
+	err := tx.QueryRow(ctx, "SELECT started_at FROM focus_sessions WHERE owner_id=$1 AND id=$2", owner, id).Scan(&started)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, false, SessionNotFound
 	}
@@ -64,7 +77,7 @@ VALUES ($1,$2,$3,$4) ON CONFLICT (owner_id,session_id) DO NOTHING`, owner, id, m
 		return result, false, err
 	}
 	if tag.RowsAffected() == 1 {
-		return SessionFeedback{id, mood, submitted}, true, tx.Commit(ctx)
+		return SessionFeedback{id, mood, submitted}, true, nil
 	}
 	result.Session = id
 	err = tx.QueryRow(ctx, "SELECT mood, submitted_at FROM focus_session_feedback WHERE owner_id=$1 AND session_id=$2", owner, id).Scan(&result.Mood, &result.SubmittedAt)
@@ -75,5 +88,5 @@ VALUES ($1,$2,$3,$4) ON CONFLICT (owner_id,session_id) DO NOTHING`, owner, id, m
 	if result.Mood != mood {
 		return SessionFeedback{}, false, FeedbackExists
 	}
-	return result, false, tx.Commit(ctx)
+	return result, false, nil
 }

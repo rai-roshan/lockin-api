@@ -26,7 +26,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
-		r.Body = http.MaxBytesReader(w, r.Body, 32768)
+		r.Body = http.MaxBytesReader(w, r.Body, 131072)
 		result, e := fn(w, r)
 		if e != nil {
 			status := http.StatusServiceUnavailable
@@ -43,6 +43,8 @@ func wrap(fn endpoint) http.HandlerFunc {
 					status = http.StatusNotFound
 				case auth.CategoryConflict, auth.SessionConflict, auth.FeedbackExists:
 					status = 409
+				case auth.SyncTooLarge:
+					status = http.StatusRequestEntityTooLarge
 				default:
 					status = 401
 				}
@@ -131,6 +133,13 @@ func New(s *auth.Service) http.Handler {
 	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
 		q := r.URL.Query()
 		return s.FocusHistory(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
+	})))
+	m.HandleFunc("POST /v1/sync", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+		var req auth.SyncRequest
+		if decode(r, &req) != nil {
+			return nil, auth.Invalid
+		}
+		return s.Sync(r.Context(), userID, req)
 	})))
 	registerCategoryRoutes(m, s)
 	registerFeedbackRoutes(m, s)

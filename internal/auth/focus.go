@@ -82,6 +82,18 @@ func (s *Service) SyncFocus(ctx context.Context, userID, session string, batch B
 	if err != nil {
 		return receipt, err
 	}
+	receipt, err = applyFocus(ctx, tx, owner, id, batch)
+	if err != nil {
+		return receipt, err
+	}
+	return receipt, tx.Commit(ctx)
+}
+
+// applyFocus writes one already-validated session within an open transaction or savepoint, under a
+// held owner lock. It is shared by the single-session endpoint and the bulk /v1/sync endpoint, and
+// does not begin or commit the transaction itself.
+func applyFocus(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID, batch Batch) (Receipt, error) {
+	var receipt Receipt
 	a, z := batch.Events[0], batch.Events[1]
 	a.Timestamp = a.Timestamp.UTC()
 	z.Timestamp = z.Timestamp.UTC()
@@ -128,7 +140,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array(
 			return receipt, err
 		}
 	}
-	return Receipt{id, []uuid.UUID{a.ID, z.ID}}, tx.Commit(ctx)
+	return Receipt{id, []uuid.UUID{a.ID, z.ID}}, nil
 }
 
 // lockOwner locks a user's row so one device's concurrent uploads serialise: a retry that
