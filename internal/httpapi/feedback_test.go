@@ -116,7 +116,6 @@ func TestSessionFeedback(t *testing.T) {
 	call("POST", path, token, map[string]any{"mood": "good"}, 422, "INVALID_FEEDBACK")
 	call("POST", path, token, map[string]any{"mood": "good", "submittedAt": answered.Format(time.RFC3339), "note": "x"}, 422, "INVALID_FEEDBACK")
 	call("POST", path, token, map[string]any{"mood": "good", "submittedAt": start.Add(-time.Second).Format(time.RFC3339)}, 422, "INVALID_FEEDBACK")
-	call("POST", path, token, map[string]any{"mood": "good", "submittedAt": time.Now().Add(10 * time.Minute).Format(time.RFC3339)}, 422, "INVALID_FEEDBACK")
 	call("POST", "/v1/focus-sessions/not-a-uuid/feedback", token, great, 422, "INVALID_FEEDBACK")
 
 	saved := call("POST", path, token, great, 201, "")
@@ -152,6 +151,23 @@ func TestSessionFeedback(t *testing.T) {
 	}
 	if moods[session] != "great" || moods[plain] != nil || len(moods) != 2 {
 		t.Fatalf("unexpected history moods: %v", moods)
+	}
+
+	// A phone clock that runs ahead no longer loses the answer: the time is stored as the phone sent it.
+	ahead := uuid.NewString()
+	aheadStart := start.Add(-30 * time.Minute)
+	aheadBatch := auth.Batch{Events: []auth.FocusEvent{
+		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: aheadStart, Name: &name, Duration: &seconds},
+		{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: aheadStart.Add(10 * time.Minute)},
+	}}
+	if _, err = svc.SyncFocus(ctx, ownerID.String(), ahead, aheadBatch); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second)
+	savedAhead := call("POST", "/v1/focus-sessions/"+ahead+"/feedback", token,
+		map[string]any{"mood": "good", "submittedAt": future.Format(time.RFC3339)}, 201, "")
+	if ts, perr := time.Parse(time.RFC3339, savedAhead["submittedAt"].(string)); perr != nil || !ts.Equal(future) {
+		t.Fatalf("future-time answer not stored as sent: got %v want %v (%v)", savedAhead["submittedAt"], future, perr)
 	}
 
 	// Feedback goes with its session.

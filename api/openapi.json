@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.9.0"
+  "version": "0.9.1"
  },
  "paths": {
   "/v1/auth/google": {
@@ -977,7 +977,7 @@
          "submittedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "When the person answered, on the phone's clock. Not before the session started, at most 5 minutes ahead of the server."
+          "description": "When the person answered, on the phone's clock. Must not be before the session started; stored as sent."
          }
         },
         "required": [

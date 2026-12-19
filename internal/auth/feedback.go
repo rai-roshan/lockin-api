@@ -15,9 +15,6 @@ const (
 	FeedbackExists  Fault = "FEEDBACK_EXISTS"
 )
 
-// FeedbackClockSkew is how far ahead of the server a phone's clock may run.
-const FeedbackClockSkew = 5 * time.Minute
-
 // SessionFeedback is the optional, write-once answer to "How did that session feel?".
 type SessionFeedback struct {
 	Session     uuid.UUID `json:"sessionId"`
@@ -47,15 +44,18 @@ func (s *Service) SubmitFeedback(ctx context.Context, userID, session, mood stri
 	if err != nil {
 		return result, false, err
 	}
-	var started, now time.Time
-	err = tx.QueryRow(ctx, "SELECT started_at, clock_timestamp() FROM focus_sessions WHERE owner_id=$1 AND id=$2", owner, id).Scan(&started, &now)
+	var started time.Time
+	err = tx.QueryRow(ctx, "SELECT started_at FROM focus_sessions WHERE owner_id=$1 AND id=$2", owner, id).Scan(&started)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, false, SessionNotFound
 	}
 	if err != nil {
 		return result, false, err
 	}
-	if submitted.Before(started) || submitted.After(now.Add(FeedbackClockSkew)) {
+	// The answer's time comes from the phone's clock and cannot predate the session.
+	// We do not cap how far ahead it may be: nothing reads submittedAt, and rejecting a
+	// future time only lost answers from phones whose clock was set wrong.
+	if submitted.Before(started) {
 		return result, false, InvalidFeedback
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO focus_session_feedback(owner_id,session_id,mood,submitted_at)
