@@ -26,8 +26,6 @@ services:
       PGSSLMODE: disable
       LISTEN_ADDR: 0.0.0.0:8080
       GOOGLE_AUDIENCE: ${GOOGLE_AUDIENCE:-local-smoke-test}
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:${API_HOST_PORT:-8080}}
-      RETRY_KEY: ${RETRY_KEY:-}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8080}:8080"
     depends_on:

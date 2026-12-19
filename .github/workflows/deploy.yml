@@ -58,8 +58,8 @@ jobs:
             --allow-unauthenticated \
             --port 8080 --cpu 1 --memory 512Mi \
             --min-instances 0 --max-instances 1 \
-            --set-env-vars "LISTEN_ADDR=0.0.0.0:8080,PUBLIC_ORIGIN=${{ vars.PUBLIC_ORIGIN }},GOOGLE_AUDIENCE=${{ vars.GOOGLE_AUDIENCE }}" \
-            --set-secrets "DATABASE_URL=lockin-database-url:latest,RETRY_KEY=lockin-retry-key:latest" \
+            --set-env-vars "LISTEN_ADDR=0.0.0.0:8080,GOOGLE_AUDIENCE=${{ vars.GOOGLE_AUDIENCE }}" \
+            --set-secrets "DATABASE_URL=lockin-database-url:latest" \
             --quiet
 
       - name: Smoke test

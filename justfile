@@ -7,8 +7,7 @@ env:
     if [ ! -e .env ]; then
         umask 077
         password=$(openssl rand -hex 24)
-        retry_key=$(openssl rand -base64 32)
-        (set -C; sed -e "s|^POSTGRES_PASSWORD=$|POSTGRES_PASSWORD=$password|" -e "s|^RETRY_KEY=$|RETRY_KEY=$retry_key|" .env.example > .env)
+        (set -C; sed -e "s|^POSTGRES_PASSWORD=$|POSTGRES_PASSWORD=$password|" .env.example > .env)
     fi
 
 runtime:

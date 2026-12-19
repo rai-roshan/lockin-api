@@ -4,17 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/google/uuid"
 	"io"
 	"lockin-api/internal/auth"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type created struct{ body any }
 
-type endpoint func(*http.Request) (any, error)
+type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
 func wrap(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +27,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 		defer cancel()
 		r = r.WithContext(ctx)
 		r.Body = http.MaxBytesReader(w, r.Body, 32768)
-		result, e := fn(r)
+		result, e := fn(w, r)
 		if e != nil {
 			status := http.StatusServiceUnavailable
 			code := "SERVICE_UNAVAILABLE"
@@ -40,7 +41,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 					status = 422
 				case auth.CategoryNotFound, auth.SessionNotFound:
 					status = http.StatusNotFound
-				case auth.CategoryConflict, auth.SessionConflict, auth.FeedbackExists, auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
+				case auth.CategoryConflict, auth.SessionConflict, auth.FeedbackExists:
 					status = 409
 				default:
 					status = 401
@@ -60,6 +61,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 		json.NewEncoder(w).Encode(result)
 	}
 }
+
 func decode(r *http.Request, v any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
@@ -68,75 +70,68 @@ func decode(r *http.Request, v any) error {
 	}
 	return nil
 }
+
+func bearer(r *http.Request) (string, bool) {
+	kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(kind, "Bearer") || token == "" {
+		return "", false
+	}
+	return token, true
+}
+
+// authed validates the session token, hands the handler the authenticated user ID, and surfaces a
+// renewed token in response headers when the session is near expiry.
+func authed(s *auth.Service, fn func(*http.Request, string) (any, error)) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) (any, error) {
+		token, ok := bearer(r)
+		if !ok {
+			return nil, auth.Unauthorized
+		}
+		userID, renewal, err := s.Authenticate(r.Context(), token)
+		if err != nil {
+			return nil, err
+		}
+		if renewal != nil {
+			w.Header().Set("Lockin-Session-Token", renewal.Token)
+			w.Header().Set("Lockin-Session-Expires-At", renewal.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+		return fn(r, userID)
+	}
+}
+
 func New(s *auth.Service) http.Handler {
 	m := http.NewServeMux()
-	m.HandleFunc("POST /v1/auth/challenge", wrap(func(r *http.Request) (any, error) {
+	m.HandleFunc("POST /v1/auth/google", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
-			InstallationID string   `json:"installationId"`
-			PublicKey      auth.Key `json:"publicKey"`
+			Token          string `json:"googleIdToken"`
+			InstallationID string `json:"installationId"`
 		}
 		if e := decode(r, &b); e != nil {
 			return nil, e
 		}
-		return s.Challenge(r.Context(), b.InstallationID, b.PublicKey)
+		return s.SignIn(r.Context(), b.Token, b.InstallationID)
 	}))
-	m.HandleFunc("POST /v1/auth/google", wrap(func(r *http.Request) (any, error) {
-		var b struct {
-			ChallengeID string `json:"challengeId"`
-			Token       string `json:"googleIdToken"`
-		}
-		if e := decode(r, &b); e != nil {
-			return nil, e
-		}
-		return s.SignIn(r.Context(), b.ChallengeID, b.Token, r.Header.Get("Idempotency-Key"), r.Header.Get("DPoP"))
-	}))
-	m.HandleFunc("POST /v1/auth/refresh", wrap(func(r *http.Request) (any, error) {
-		var b struct {
-			Token string `json:"refreshToken"`
-		}
-		if e := decode(r, &b); e != nil {
-			return nil, e
-		}
-		return s.Refresh(r.Context(), b.Token, r.Header.Get("Idempotency-Key"), r.Header.Get("DPoP"))
-	}))
-	m.HandleFunc("POST /v1/auth/logout", wrap(func(r *http.Request) (any, error) {
-		if kind, bearer, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(kind, "Bearer") && bearer != "" {
-			return nil, s.Logout(r.Context(), bearer, "", "")
-		}
-		var b struct {
-			Token string `json:"refreshToken"`
-		}
-		if e := decode(r, &b); e != nil {
-			return nil, e
-		}
-		return nil, s.Logout(r.Context(), "", b.Token, r.Header.Get("DPoP"))
-	}))
-	m.HandleFunc("GET /v1/me", wrap(func(r *http.Request) (any, error) {
-		kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !ok || !strings.EqualFold(kind, "Bearer") || token == "" {
+	m.HandleFunc("POST /v1/auth/logout", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		token, ok := bearer(r)
+		if !ok {
 			return nil, auth.Unauthorized
 		}
-		return s.Me(r.Context(), token)
+		return nil, s.Logout(r.Context(), token)
 	}))
-	m.HandleFunc("POST /v1/focus-sessions/{sessionId}/events", wrap(func(r *http.Request) (any, error) {
-		kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !ok || !strings.EqualFold(kind, "Bearer") || token == "" {
-			return nil, auth.Unauthorized
-		}
+	m.HandleFunc("GET /v1/me", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+		return s.Me(r.Context(), userID)
+	})))
+	m.HandleFunc("POST /v1/focus-sessions/{sessionId}/events", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
 		var batch auth.Batch
 		if decode(r, &batch) != nil {
 			return nil, auth.InvalidBatch
 		}
-		return s.SyncFocus(r.Context(), token, r.PathValue("sessionId"), batch)
-	}))
-	m.HandleFunc("GET /v1/focus-sessions", wrap(func(r *http.Request) (any, error) {
-		kind, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !ok || !strings.EqualFold(kind, "Bearer") || token == "" {
-			return nil, auth.Unauthorized
-		}
+		return s.SyncFocus(r.Context(), userID, r.PathValue("sessionId"), batch)
+	})))
+	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
 		q := r.URL.Query()
-		return s.FocusHistory(r.Context(), token, q.Get("from"), q.Get("to"), q.Get("cursor"))
-	}))
+		return s.FocusHistory(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
+	})))
 	registerCategoryRoutes(m, s)
 	registerFeedbackRoutes(m, s)
 	return m

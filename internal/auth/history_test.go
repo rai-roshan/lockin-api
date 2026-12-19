@@ -49,16 +49,13 @@ func TestHistoryUpgrade(t *testing.T) {
 		must(err)
 	}
 	start := time.Now().UTC().Truncate(time.Second)
-	owner, session, token := uuid.New(), uuid.New(), uuid.NewString()
+	owner, session := uuid.New(), uuid.New()
 	name, duration := "Migrated", int64(60)
 	batch := Batch{Events: []FocusEvent{
 		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: start, Name: &name, Duration: &duration},
 		{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: start.Add(time.Minute)},
 	}}
 	_, err = db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner)
-	must(err)
-	_, err = db.Exec(ctx, `INSERT INTO logins(user_id,installation,device_key,access_hash,refresh_hash,access_until,refresh_until)
-        VALUES($1,$2,'fixture',$3,$4,now()+interval '1 hour',now()+interval '1 day')`, owner, uuid.New(), digest(token), digest(uuid.NewString()))
 	must(err)
 	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds)
         VALUES($1,$2,$3,$4,$5,$6)`, owner, session, name, start, batch.Events[1].Timestamp, duration)
@@ -76,9 +73,8 @@ func TestHistoryUpgrade(t *testing.T) {
 	// Removing the legacy rows in this isolated schema proves reuse of the backfilled metadata.
 	_, err = db.Exec(ctx, "DELETE FROM session_events WHERE owner_id=$1", owner)
 	must(err)
-	service, err := New(db, nil, make([]byte, 32), "")
-	must(err)
-	receipt, err := service.SyncFocus(ctx, token, session.String(), batch)
+	service := New(db, nil, NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	receipt, err := service.SyncFocus(ctx, owner.String(), session.String(), batch)
 	must(err)
 	if receipt.Session != session || len(receipt.Events) != 2 || receipt.Events[0] != batch.Events[0].ID {
 		t.Fatal("backfilled retry did not recover the original acknowledgment")
@@ -87,7 +83,7 @@ func TestHistoryUpgrade(t *testing.T) {
 	reused.Events = append([]FocusEvent(nil), batch.Events...)
 	reused.Events[0].Timestamp = start.Add(time.Hour)
 	reused.Events[1].Timestamp = reused.Events[0].Timestamp.Add(time.Minute)
-	if _, err = service.SyncFocus(ctx, token, uuid.NewString(), reused); err != SessionConflict {
+	if _, err = service.SyncFocus(ctx, owner.String(), uuid.NewString(), reused); err != SessionConflict {
 		t.Fatalf("backfilled event reuse: %v", err)
 	}
 	// Fixture rows share a start timestamp to exercise the UUID pagination tie-break.
@@ -101,12 +97,12 @@ func TestHistoryUpgrade(t *testing.T) {
         VALUES($1,gen_random_uuid(),'Other account',$2,$2,60,'finish_early')`, another, start)
 	must(err)
 	from, to := start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339)
-	page, err := service.FocusHistory(ctx, token, from, to, "")
+	page, err := service.FocusHistory(ctx, owner.String(), from, to, "")
 	must(err)
 	if len(page.Sessions) != 100 || page.NextCursor == "" {
 		t.Fatal("missing first page or cursor")
 	}
-	tail, err := service.FocusHistory(ctx, token, from, to, page.NextCursor)
+	tail, err := service.FocusHistory(ctx, owner.String(), from, to, page.NextCursor)
 	must(err)
 	if len(tail.Sessions) != 1 || tail.NextCursor != "" {
 		t.Fatal("incorrect final page")

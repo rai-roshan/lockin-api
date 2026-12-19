@@ -71,14 +71,10 @@ func categoryColor(color string) (string, error) {
 	return color, nil
 }
 
-func (s *Service) ListFocusCategories(ctx context.Context, token string, includeArchived bool) ([]FocusCategory, error) {
-	profile, err := s.Me(ctx, token)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) ListFocusCategories(ctx context.Context, userID string, includeArchived bool) ([]FocusCategory, error) {
 	rows, err := s.db.Query(ctx, "SELECT "+categoryColumns+`
 		FROM focus_categories WHERE owner_id=$1 AND ($2 OR archived_at IS NULL)
-		ORDER BY lower(name),id`, profile.ID, includeArchived)
+		ORDER BY lower(name),id`, userID, includeArchived)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +90,7 @@ func (s *Service) ListFocusCategories(ctx context.Context, token string, include
 	return categories, rows.Err()
 }
 
-func (s *Service) CreateFocusCategory(ctx context.Context, token string, id uuid.UUID, name, color string) (FocusCategory, bool, error) {
+func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uuid.UUID, name, color string) (FocusCategory, bool, error) {
 	name, err := categoryName(name)
 	if err != nil || id == uuid.Nil {
 		return FocusCategory{}, false, InvalidCategory
@@ -107,7 +103,7 @@ func (s *Service) CreateFocusCategory(ctx context.Context, token string, id uuid
 		return FocusCategory{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockFocusOwner(ctx, tx, token)
+	owner, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return FocusCategory{}, false, err
 	}
@@ -130,7 +126,7 @@ func (s *Service) CreateFocusCategory(ctx context.Context, token string, id uuid
 
 // UpdateFocusCategory renames and/or recolours a category, or archives it.
 // Archiving cannot be combined with other changes.
-func (s *Service) UpdateFocusCategory(ctx context.Context, token string, id uuid.UUID, name, color *string, archive bool) (FocusCategory, error) {
+func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uuid.UUID, name, color *string, archive bool) (FocusCategory, error) {
 	edits := name != nil || color != nil
 	if id == uuid.Nil || edits == archive {
 		return FocusCategory{}, InvalidCategory
@@ -152,7 +148,7 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, token string, id uuid
 		return FocusCategory{}, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockFocusOwner(ctx, tx, token)
+	owner, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return FocusCategory{}, err
 	}

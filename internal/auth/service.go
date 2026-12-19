@@ -1,20 +1,17 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
+	"time"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"time"
 )
 
 type Fault string
@@ -23,52 +20,44 @@ func (f Fault) Error() string { return string(f) }
 
 const (
 	Invalid      Fault = "INVALID_REQUEST"
-	BadProof     Fault = "INVALID_DEVICE_PROOF"
 	BadIdentity  Fault = "INVALID_GOOGLE_TOKEN"
-	BadChallenge Fault = "INVALID_CHALLENGE"
-	Conflict     Fault = "ACTIVE_LOGIN_EXISTS"
-	Expired      Fault = "ACCESS_TOKEN_EXPIRED"
 	Unauthorized Fault = "INVALID_LOGIN"
-	RetryExpired Fault = "SIGNIN_RETRY_EXPIRED"
 )
 
+// Service verifies Google identities and manages Lock In sessions. PostgreSQL is the authority
+// for accounts; the SessionStore is the authority for live logins.
 type Service struct {
 	db       *pgxpool.Pool
 	verifier *oidc.IDTokenVerifier
-	box      cipher.AEAD
-	proofURL string
+	sessions SessionStore
+	// renew is how much remaining lifetime triggers a token rotation on a protected request.
+	renew time.Duration
 }
 
-func New(db *pgxpool.Pool, verifier *oidc.IDTokenVerifier, key []byte, url string) (*Service, error) {
-	if len(key) != 32 {
-		return nil, errors.New("expected 32-byte retry key")
-	}
-	b, e := aes.NewCipher(key)
-	if e != nil {
-		return nil, e
-	}
-	box, e := cipher.NewGCMWithRandomNonce(b)
-	return &Service{db, verifier, box, url}, e
+// New builds a Service. renewWindow is how close to expiry a session is rotated.
+func New(db *pgxpool.Pool, verifier *oidc.IDTokenVerifier, sessions SessionStore, renewWindow time.Duration) *Service {
+	return &Service{db, verifier, sessions, renewWindow}
 }
 
-type Challenge struct {
-	ID      string    `json:"challengeId"`
-	Nonce   string    `json:"nonce"`
-	Expires time.Time `json:"expiresAt"`
-}
-type Login struct {
-	User         string    `json:"userId"`
-	New          bool      `json:"isNewUser"`
-	ID           string    `json:"loginSessionId"`
-	Access       string    `json:"accessToken"`
-	AccessUntil  time.Time `json:"accessExpiresAt"`
-	Refresh      string    `json:"refreshToken"`
-	RefreshUntil time.Time `json:"refreshExpiresAt"`
-}
+// Profile is the public account information returned to a signed-in client.
 type Profile struct {
 	ID    string  `json:"id"`
 	Name  *string `json:"displayName"`
 	Email *string `json:"email"`
+}
+
+// SignInResult is the response to a successful Google sign-in.
+type SignInResult struct {
+	SessionToken string    `json:"sessionToken"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+	User         Profile   `json:"user"`
+	IsNewUser    bool      `json:"isNewUser"`
+}
+
+// Renewal is a replacement token issued when a session nears expiry.
+type Renewal struct {
+	Token     string
+	ExpiresAt time.Time
 }
 
 func secret() string {
@@ -76,89 +65,17 @@ func secret() string {
 	rand.Read(b[:])
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
+
 func digest(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
-func (s *Service) Challenge(ctx context.Context, installation string, k Key) (Challenge, error) {
-	var c Challenge
-	if uuid.Validate(installation) != nil {
-		return c, Invalid
-	}
-	if _, err := k.public(); err != nil {
-		return c, err
-	}
-	c.Nonce = secret()
-	c.Expires = time.Now().UTC().Add(5 * time.Minute)
-	err := s.db.QueryRow(ctx, "INSERT INTO challenges(installation,device_key,nonce,expires) VALUES($1,$2,$3,$4) RETURNING id", installation, k.encoded(), c.Nonce, c.Expires).Scan(&c.ID)
-	return c, err
-}
-func (s *Service) Me(ctx context.Context, token string) (Profile, error) {
-	var p Profile
-	var expired bool
-	err := s.db.QueryRow(ctx, `SELECT u.id,u.display_name,u.email,l.access_until<=now() FROM logins l JOIN users u ON u.id=l.user_id WHERE l.active AND l.refresh_until>now() AND access_hash=$1`, digest(token)).Scan(&p.ID, &p.Name, &p.Email, &expired)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return p, Unauthorized
-	}
-	if err == nil && expired {
-		return p, Expired
-	}
-	return p, err
-}
-func (s *Service) SignIn(ctx context.Context, id, raw, attempt, dpop string) (Login, error) {
-	var out Login
-	if uuid.Validate(id) != nil || uuid.Validate(attempt) != nil || raw == "" {
+
+// SignIn verifies a Google ID token, finds or creates the account, and issues a device session.
+func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (SignInResult, error) {
+	var out SignInResult
+	if uuid.Validate(installationID) != nil || idToken == "" {
 		return out, Invalid
 	}
-	tx, e := s.db.Begin(ctx)
-	if e != nil {
-		return out, e
-	}
-	defer tx.Rollback(ctx)
-	var device, key, nonce string
-	var expires time.Time
-	var used bool
-	e = tx.QueryRow(ctx, "SELECT installation,device_key,nonce,expires,consumed FROM challenges WHERE id=$1 FOR UPDATE", id).Scan(&device, &key, &nonce, &expires, &used)
-	if errors.Is(e, pgx.ErrNoRows) {
-		return out, BadChallenge
-	}
-	if e != nil {
-		return out, e
-	}
-	jti, e := proof(dpop, key, s.proofURL)
-	if e != nil {
-		return out, e
-	}
-	tag, e := tx.Exec(ctx, "INSERT INTO proofs VALUES($1,$2,now()+interval '3 minutes') ON CONFLICT DO NOTHING", key, jti)
-	if e != nil {
-		return out, e
-	}
-	if tag.RowsAffected() == 0 {
-		return out, BadProof
-	}
-	if used {
-		var encrypted, fp []byte
-		e = tx.QueryRow(ctx, `SELECT ciphertext,fingerprint FROM challenges c JOIN logins l ON l.id=c.login_id WHERE c.id=$1 AND attempt=$2 AND retry_until>clock_timestamp() AND l.active AND l.access_until>clock_timestamp() FOR SHARE OF l`, id, attempt).Scan(&encrypted, &fp)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return out, RetryExpired
-		}
-		if e != nil {
-			return out, e
-		}
-		if !bytes.Equal(fp, digest(raw)) {
-			return out, BadChallenge
-		}
-		data, e := s.box.Open(nil, nil, encrypted, []byte(id))
-		if e != nil {
-			return out, e
-		}
-		if e = json.Unmarshal(data, &out); e != nil {
-			return out, e
-		}
-		return out, tx.Commit(ctx)
-	}
-	if !expires.After(time.Now()) {
-		return out, BadChallenge
-	}
-	token, e := s.verifier.Verify(ctx, raw)
-	if e != nil || token.Nonce != nonce || token.Subject == "" {
+	token, err := s.verifier.Verify(ctx, idToken)
+	if err != nil || token.Subject == "" {
 		return out, BadIdentity
 	}
 	var claims struct {
@@ -172,49 +89,84 @@ func (s *Service) SignIn(ctx context.Context, id, raw, attempt, dpop string) (Lo
 	if !claims.Verified {
 		claims.Email = nil
 	}
-	// The identity upsert serializes concurrent onboarding. Its user FK is checked at commit.
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	// The identity upsert serialises concurrent onboarding: its unique (issuer,subject) resolves
+	// racing first sign-ins to one account. The deferred user FK is checked at commit.
 	candidate := uuid.NewString()
-	e = tx.QueryRow(ctx, `INSERT INTO auth_identities(issuer,subject,user_id)
+	err = tx.QueryRow(ctx, `INSERT INTO auth_identities(issuer,subject,user_id)
  VALUES('https://accounts.google.com',$1,$2) ON CONFLICT(issuer,subject)
- DO UPDATE SET subject=excluded.subject RETURNING user_id`, token.Subject, candidate).Scan(&out.User)
-	if e != nil {
-		return out, e
+ DO UPDATE SET subject=excluded.subject RETURNING user_id`, token.Subject, candidate).Scan(&out.User.ID)
+	if err != nil {
+		return out, err
 	}
-	out.New = out.User == candidate
-	_, e = tx.Exec(ctx, `INSERT INTO users(id,display_name,email) VALUES($1,$2,$3)
+	out.IsNewUser = out.User.ID == candidate
+	err = tx.QueryRow(ctx, `INSERT INTO users(id,display_name,email) VALUES($1,$2,$3)
  ON CONFLICT(id) DO UPDATE SET display_name=coalesce(excluded.display_name,users.display_name),
- email=coalesce(excluded.email,users.email)`, out.User, claims.Name, claims.Email)
-	if e != nil {
-		return out, e
+ email=coalesce(excluded.email,users.email) RETURNING id,display_name,email`,
+		out.User.ID, claims.Name, claims.Email).Scan(&out.User.ID, &out.User.Name, &out.User.Email)
+	if err != nil {
+		return out, err
 	}
-	var other bool
-	e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM logins WHERE user_id=$1 AND active AND refresh_until>now() AND (installation<>$2 OR device_key<>$3))`, out.User, device, key).Scan(&other)
-	if e != nil {
-		return out, e
+	if err = tx.Commit(ctx); err != nil {
+		return out, err
 	}
-	if other {
-		return out, Conflict
+	sessionToken, session, err := s.sessions.Create(ctx, out.User.ID, installationID)
+	if err != nil {
+		return out, err
 	}
-	if _, e = tx.Exec(ctx, "UPDATE logins SET active=false WHERE user_id=$1 AND active", out.User); e != nil {
-		return out, e
+	out.SessionToken = sessionToken
+	out.ExpiresAt = session.ExpiresAt
+	return out, nil
+}
+
+// Authenticate resolves a session token to its user. It returns a Renewal when the session is
+// close to expiry, which the caller surfaces to the client; the presented token stays valid.
+func (s *Service) Authenticate(ctx context.Context, token string) (string, *Renewal, error) {
+	session, err := s.sessions.Lookup(ctx, token)
+	if errors.Is(err, ErrNoSession) {
+		return "", nil, Unauthorized
 	}
-	now := time.Now().UTC()
-	out.Access = secret()
-	out.Refresh = secret()
-	out.AccessUntil = now.Add(15 * time.Minute)
-	out.RefreshUntil = now.Add(30 * 24 * time.Hour)
-	e = tx.QueryRow(ctx, `INSERT INTO logins(user_id,installation,device_key,access_hash,refresh_hash,access_until,refresh_until) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, out.User, device, key, digest(out.Access), digest(out.Refresh), out.AccessUntil, out.RefreshUntil).Scan(&out.ID)
-	if e != nil {
-		return out, e
+	if err != nil {
+		return "", nil, err
 	}
-	data, e := json.Marshal(out)
-	if e != nil {
-		return out, e
+	var renewal *Renewal
+	if time.Until(session.ExpiresAt) <= s.renew {
+		// A failed rotation is not fatal: the presented token is still valid for now.
+		if next, ns, e := s.sessions.Renew(ctx, session); e == nil {
+			renewal = &Renewal{Token: next, ExpiresAt: ns.ExpiresAt}
+		}
 	}
-	sealed := s.box.Seal(nil, nil, data, []byte(id))
-	_, e = tx.Exec(ctx, `UPDATE challenges SET consumed=true,attempt=$2,fingerprint=$3,ciphertext=$4,retry_until=clock_timestamp()+interval '2 minutes',login_id=$5 WHERE id=$1`, id, attempt, digest(raw), sealed, out.ID)
-	if e != nil {
-		return out, e
+	return session.UserID, renewal, nil
+}
+
+// Me returns the profile of a user already authenticated by Authenticate.
+func (s *Service) Me(ctx context.Context, userID string) (Profile, error) {
+	var p Profile
+	err := s.db.QueryRow(ctx, "SELECT id,display_name,email FROM users WHERE id=$1", userID).Scan(&p.ID, &p.Name, &p.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, Unauthorized
 	}
-	return out, tx.Commit(ctx)
+	return p, err
+}
+
+// Logout revokes every session for the device that owns the presented token. A well-formed token
+// that no longer resolves is treated as an already-revoked logout and succeeds.
+func (s *Service) Logout(ctx context.Context, token string) error {
+	session, err := s.sessions.Lookup(ctx, token)
+	if errors.Is(err, ErrNoSession) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.sessions.RevokeDevice(ctx, session.UserID, session.InstallationID)
+}
+
+// DeleteExpiredSessions removes sessions past their expiry. Run it on a schedule.
+func (s *Service) DeleteExpiredSessions(ctx context.Context) error {
+	return s.sessions.DeleteExpired(ctx)
 }

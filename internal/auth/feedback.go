@@ -31,7 +31,7 @@ func validMood(mood string) bool {
 
 // SubmitFeedback stores the first answer for a session. Repeating the same mood returns the
 // stored answer (inserted=false); a different mood after one is stored is FeedbackExists.
-func (s *Service) SubmitFeedback(ctx context.Context, token, session, mood string, submitted time.Time) (SessionFeedback, bool, error) {
+func (s *Service) SubmitFeedback(ctx context.Context, userID, session, mood string, submitted time.Time) (SessionFeedback, bool, error) {
 	var result SessionFeedback
 	id, err := uuid.Parse(session)
 	if err != nil || id == uuid.Nil || !validMood(mood) || submitted.IsZero() {
@@ -43,7 +43,7 @@ func (s *Service) SubmitFeedback(ctx context.Context, token, session, mood strin
 		return result, false, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockFocusOwner(ctx, tx, token)
+	owner, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return result, false, err
 	}

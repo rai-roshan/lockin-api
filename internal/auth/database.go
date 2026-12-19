@@ -30,6 +30,9 @@ var focusCategoryColor string
 //go:embed migrations/008_focus_session_feedback.sql
 var focusSessionFeedback string
 
+//go:embed migrations/009_sessions.sql
+var sessions string
+
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	tx, e := db.Begin(ctx)
 	if e != nil {
@@ -42,7 +45,7 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	if _, e = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_versions(version integer PRIMARY KEY)"); e != nil {
 		return e
 	}
-	for index, migration := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback} {
+	for index, migration := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions} {
 		version := index + 1
 		var applied bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_versions WHERE version=$1)", version).Scan(&applied); err != nil {
@@ -59,17 +62,4 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 		}
 	}
 	return tx.Commit(ctx)
-}
-func Cleanup(ctx context.Context, db *pgxpool.Pool) error {
-	if _, err := db.Exec(ctx, "UPDATE spent_refresh_tokens SET response=NULL WHERE retry_until<now() AND response IS NOT NULL"); err != nil {
-		return err
-	}
-	if _, err := db.Exec(ctx, "DELETE FROM spent_refresh_tokens s USING logins l WHERE s.login_id=l.id AND l.absolute_until<now()"); err != nil {
-		return err
-	}
-	if _, err := db.Exec(ctx, "DELETE FROM challenges WHERE (consumed AND retry_until<now()) OR (NOT consumed AND expires<now())"); err != nil {
-		return err
-	}
-	_, err := db.Exec(ctx, "DELETE FROM proofs WHERE expires<now()")
-	return err
 }

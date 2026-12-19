@@ -20,11 +20,12 @@ iPhone -> https://lockin-api-649224919277.asia-south1.run.app (Cloud Run, manage
 | Deploy service account | `lockin-deployer@lock-in-app-517807.iam.gserviceaccount.com` |
 | Backup service account | `lockin-backup@lock-in-app-517807.iam.gserviceaccount.com` |
 | Workload Identity provider | `projects/649224919277/locations/global/workloadIdentityPools/github/providers/lockin-api` (only `rai-roshan/lockin-api`) |
-| Secrets | `lockin-database-url`, `lockin-retry-key` |
+| Secrets | `lockin-database-url` |
 | Backup bucket | `gs://lock-in-app-517807-lockin-backups` (30-day retention) |
 | Budget | `lock-in-app-517807-budget` (billing account is in INR), alerts at 50/90/100% |
 
-`RETRY_KEY` must stay stable: rotating it invalidates stored retry receipts.
+The `lockin-retry-key` secret is no longer used and can be deleted once this
+release is live.
 
 ## GitHub settings
 
@@ -37,7 +38,7 @@ Repository variables (Settings > Secrets and variables > Actions > Variables):
 | `GCP_DEPLOYER_SA` | the deploy service account email |
 | `GCP_RUNTIME_SA` | the runtime service account email |
 | `GCP_BACKUP_SA` | the backup service account email |
-| `PUBLIC_ORIGIN` | `https://lockin-api-649224919277.asia-south1.run.app` |
+| `PUBLIC_ORIGIN` | `https://lockin-api-649224919277.asia-south1.run.app` (used only by the post-deploy health check) |
 | `GOOGLE_AUDIENCE` | the Web OAuth client ID |
 | `BACKUP_BUCKET` | `lock-in-app-517807-lockin-backups` |
 

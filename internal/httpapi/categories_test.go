@@ -21,7 +21,7 @@ import (
 type categoryHarness struct {
 	db     *pgxpool.Pool
 	svc    *auth.Service
-	login  func() string
+	login  func() (uuid.UUID, string)
 	call   func(method, path, token string, body any) *httptest.ResponseRecorder
 	expect func(w *httptest.ResponseRecorder, status int, code string)
 }
@@ -41,22 +41,18 @@ func newCategoryHarness(t *testing.T) categoryHarness {
 	if err = auth.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := auth.New(db, nil, make([]byte, 32), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	login := func() string {
+	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	login := func() (uuid.UUID, string) {
 		t.Helper()
 		owner, token := uuid.New(), uuid.NewString()
 		hash := sha256.Sum256([]byte(token))
 		if _, err := db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO logins(user_id,installation,device_key,access_hash,refresh_hash,access_until,refresh_until)
-		    VALUES($1,$2,'test',$3,$4,now()+interval '1 hour',now()+interval '1 day')`, owner, uuid.New(), hash[:], []byte(uuid.NewString())); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '90 days')", owner, uuid.New(), hash[:]); err != nil {
 			t.Fatal(err)
 		}
-		return token
+		return owner, token
 	}
 	handler := httpapi.New(svc)
 	call := func(method, path, token string, body any) *httptest.ResponseRecorder {
@@ -91,7 +87,8 @@ func newCategoryHarness(t *testing.T) categoryHarness {
 func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	h := newCategoryHarness(t)
 	ctx, svc, call, expect := context.Background(), h.svc, h.call, h.expect
-	owner, other := h.login(), h.login()
+	ownerID, owner := h.login()
+	_, other := h.login()
 	const collection = "/v1/focus-categories"
 	categoryID := uuid.New()
 	resource := collection + "/" + categoryID.String()
@@ -145,7 +142,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	}
 	batch.Events[0].CategoryID = nil
 	expect(call(http.MethodPost, upload, owner, batch), 409, "SESSION_CONFLICT")
-	history, err := svc.FocusHistory(ctx, owner, start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), "")
+	history, err := svc.FocusHistory(ctx, ownerID.String(), start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), "")
 	if err != nil || len(history.Sessions) != 1 {
 		t.Fatalf("unexpected history: %+v %v", history, err)
 	}
@@ -158,7 +155,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 func TestFocusCategoryColors(t *testing.T) {
 	h := newCategoryHarness(t)
 	ctx, call, expect := context.Background(), h.call, h.expect
-	owner := h.login()
+	ownerID, owner := h.login()
 	const collection = "/v1/focus-categories"
 	decodeCategory := func(w *httptest.ResponseRecorder) auth.FocusCategory {
 		t.Helper()
@@ -237,11 +234,6 @@ func TestFocusCategoryColors(t *testing.T) {
 	}
 
 	// Rows written before the colour column existed read as blue.
-	var ownerID uuid.UUID
-	hash := sha256.Sum256([]byte(owner))
-	if err := h.db.QueryRow(ctx, "SELECT user_id FROM logins WHERE access_hash=$1", hash[:]).Scan(&ownerID); err != nil {
-		t.Fatal(err)
-	}
 	legacyID := uuid.New()
 	if _, err := h.db.Exec(ctx, "INSERT INTO focus_categories(owner_id,id,name) VALUES($1,$2,'Legacy')", ownerID, legacyID); err != nil {
 		t.Fatal(err)

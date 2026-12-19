@@ -32,17 +32,15 @@ func TestFocusTransactions(t *testing.T) {
 	if err = auth.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := auth.New(db, nil, make([]byte, 32), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
 	owner, token := uuid.New(), uuid.NewString()
+	ownerID := owner.String()
 	hash := sha256.Sum256([]byte(token))
 	_, err = db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO logins(user_id,installation,device_key,access_hash,refresh_hash,access_until,refresh_until) VALUES($1,$2,'test',$3,$4,now()+interval '1 hour',now()+interval '1 day')`, owner, uuid.New(), hash[:], []byte(uuid.NewString()))
+	_, err = db.Exec(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '90 days')", owner, uuid.New(), hash[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +59,7 @@ func TestFocusTransactions(t *testing.T) {
 		go func() {
 			var b auth.Batch
 			_ = json.Unmarshal(wire, &b)
-			_, err := svc.SyncFocus(ctx, token, id, b)
+			_, err := svc.SyncFocus(ctx, ownerID, id, b)
 			results <- err
 		}()
 	}
@@ -72,7 +70,7 @@ func TestFocusTransactions(t *testing.T) {
 	}
 	check := func(id string, b auth.Batch, want error) {
 		t.Helper()
-		_, err := svc.SyncFocus(ctx, token, id, b)
+		_, err := svc.SyncFocus(ctx, ownerID, id, b)
 		if !errors.Is(err, want) {
 			t.Fatalf("got %v want %v", err, want)
 		}
@@ -121,24 +119,17 @@ func TestFocusTransactions(t *testing.T) {
 	if w = read(start, start.Add(time.Minute), "wrong"); w.Code != 401 {
 		t.Fatal("unauthenticated history")
 	}
-	raceID := uuid.NewString()
-	last := create(start.Add(2 * time.Minute))
-	go func() { _, err := svc.SyncFocus(ctx, token, raceID, last); results <- err }()
-	if err := svc.Logout(ctx, token, "", ""); err != nil {
+	// Logout revokes the device's session, so a later request with the same bearer is rejected
+	// at the HTTP layer. The write path itself no longer re-checks the token (see lockOwner).
+	if err := svc.Logout(ctx, token); err != nil {
 		t.Fatal(err)
 	}
-	raced := <-results
-	if raced != nil && !errors.Is(raced, auth.Unauthorized) {
-		t.Fatal(raced)
+	if w = read(start, start.Add(time.Minute), token); w.Code != 401 {
+		t.Fatal("revoked session accepted")
 	}
-	check(raceID, last, auth.Unauthorized)
 	var sessions, events int
 	err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM focus_sessions WHERE owner_id=$1),(SELECT count(*) FROM session_events WHERE owner_id=$1)`, owner).Scan(&sessions, &events)
-	want := 5
-	if raced == nil {
-		want++
-	}
-	if err != nil || sessions != want || events != 2*want {
+	if err != nil || sessions != 5 || events != 10 {
 		t.Fatalf("sessions=%d events=%d err=%v", sessions, events, err)
 	}
 }

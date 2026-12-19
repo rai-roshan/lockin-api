@@ -32,7 +32,7 @@ type focusCursor struct {
 	To    time.Time
 }
 
-func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor string) (FocusPage, error) {
+func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor string) (FocusPage, error) {
 	lower, lowerError := time.Parse(time.RFC3339Nano, from)
 	upper, upperError := time.Parse(time.RFC3339Nano, to)
 	var page FocusPage
@@ -46,10 +46,6 @@ func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor stri
 			!lower.Equal(after.From) || !upper.Equal(after.To) || !after.Start.Before(upper) {
 			return page, Invalid
 		}
-	}
-	profile, err := s.Me(ctx, token)
-	if err != nil {
-		return page, err
 	}
 	const pageSize = 100
 	var position *time.Time
@@ -66,7 +62,7 @@ func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor stri
         WHERE f.owner_id=$1 AND f.started_at<$3 AND
             (f.ended_at>$2 OR (f.ended_at=f.started_at AND f.started_at>=$2))
             AND ($4::timestamptz IS NULL OR (f.started_at,f.id)<($4,$5))
-        ORDER BY f.started_at DESC,f.id DESC LIMIT $6`, profile.ID, lower, upper, position, after.ID, pageSize+1)
+        ORDER BY f.started_at DESC,f.id DESC LIMIT $6`, userID, lower, upper, position, after.ID, pageSize+1)
 	if err != nil {
 		return page, err
 	}
