@@ -4,26 +4,23 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"reflect"
-	"testing"
-	"time"
 )
 
 func TestAuthenticationContract(t *testing.T) {
@@ -50,12 +47,12 @@ func TestAuthenticationContract(t *testing.T) {
 	check(e)
 	const issuer = "https://accounts.google.com"
 	verifier := oidc.NewVerifier(issuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&rsaKey.PublicKey}}, &oidc.Config{ClientID: "test-audience"})
-	const endpoint = "https://api.example.test/v1/auth/google"
-	s, e := auth.New(db, verifier, make([]byte, 32), endpoint)
-	check(e)
+	// The session lifetime is below the renewal window, so every protected request rotates the token.
+	s := auth.New(db, verifier, auth.NewPostgresSessions(db, time.Hour), 2*time.Hour)
 	srv := httptest.NewServer(httpapi.New(s))
 	defer srv.Close()
-	client := srv.Client()
+
+	var header http.Header
 	call := func(method, path string, body any, headers map[string]string, status int) map[string]any {
 		t.Helper()
 		b, e := json.Marshal(body)
@@ -66,146 +63,87 @@ func TestAuthenticationContract(t *testing.T) {
 		for k, v := range headers {
 			r.Header.Set(k, v)
 		}
-		resp, e := client.Do(r)
+		resp, e := srv.Client().Do(r)
 		check(e)
 		defer resp.Body.Close()
+		header = resp.Header
 		if resp.StatusCode == 204 && status == 204 {
 			return nil
 		}
 		var obj map[string]any
 		check(json.NewDecoder(resp.Body).Decode(&obj))
 		if resp.StatusCode != status {
-			t.Fatalf("%s: got %d want %d (%v)", path, resp.StatusCode, status, obj["code"])
+			t.Fatalf("%s %s: got %d want %d (%v)", method, path, resp.StatusCode, status, obj["code"])
 		}
 		op := spec.Paths.Find(path).GetOperation(method)
 		schema := op.Responses.Status(status).Value.Content["application/json"].Schema.Value
 		check(schema.VisitJSON(obj))
 		return obj
 	}
-	device, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	check(e)
-	enc := base64.RawURLEncoding.EncodeToString
-	k := auth.Key{Kty: "EC", Crv: "P-256", X: enc(device.X.FillBytes(make([]byte, 32))), Y: enc(device.Y.FillBytes(make([]byte, 32)))}
-	installation := uuid.NewString()
+
 	sub := uuid.NewString()
-	challenge := func() map[string]any {
-		return call("POST", "/v1/auth/challenge", map[string]any{"installationId": installation, "publicKey": k}, nil, 200)
-	}
-	c := challenge()
-	idToken := func(nonce any, aud string) string {
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": aud, "sub": sub, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "nonce": nonce})
+	idToken := func(aud string) string {
+		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": aud, "sub": sub,
+			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
 		raw, e := tok.SignedString(rsaKey)
 		check(e)
 		return raw
 	}
-	attempt := uuid.NewString()
-	target := endpoint
-	proof := func() string {
-		p := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{"htm": "POST", "htu": target, "iat": time.Now().Unix(), "jti": uuid.NewString()})
-		p.Header["typ"] = "dpop+jwt"
-		p.Header["jwk"] = k
-		v, e := p.SignedString(device)
-		check(e)
-		return v
+	bearer := func(token string) map[string]string { return map[string]string{"Authorization": "Bearer " + token} }
+	installA := uuid.NewString()
+	signIn := func(token, installation string, status int) map[string]any {
+		return call("POST", "/v1/auth/google", map[string]any{"googleIdToken": token, "installationId": installation}, nil, status)
 	}
-	login := func(raw, p string, status int) map[string]any {
-		return call("POST", "/v1/auth/google", map[string]any{"challengeId": c["challengeId"], "googleIdToken": raw}, map[string]string{"Idempotency-Key": attempt, "DPoP": p}, status)
-	}
-	login(idToken("wrong", "test-audience"), proof(), 401)
-	login(idToken(c["nonce"], "wrong"), proof(), 401)
-	raw := idToken(c["nonce"], "test-audience")
-	firstProof := proof()
-	first := login(raw, firstProof, 200)
+
+	// A token for the wrong audience is rejected; a malformed installation id is a bad request.
+	signIn(idToken("wrong"), installA, 401)
+	call("POST", "/v1/auth/google", map[string]any{"googleIdToken": idToken("test-audience"), "installationId": "not-a-uuid"}, nil, 400)
+
+	first := signIn(idToken("test-audience"), installA, 200)
 	if first["isNewUser"] != true {
 		t.Fatal("expected new user")
 	}
-	// Simulate transport loss: discard the first response on the client and replay the persisted attempt.
-	login(raw, firstProof, 401)
-	retry := login(raw, proof(), 200)
-	if !reflect.DeepEqual(first, retry) {
-		t.Fatal("credential pair changed on retry")
+	userID := first["user"].(map[string]any)["id"]
+
+	// A returning sign-in on the same device keeps the account and replaces the session.
+	second := signIn(idToken("test-audience"), installA, 200)
+	if second["isNewUser"] != false || second["user"].(map[string]any)["id"] != userID {
+		t.Fatal("returning sign-in")
 	}
-	var count int
-	check(db.QueryRow(ctx, "SELECT count(*) FROM logins WHERE user_id=$1", first["userId"]).Scan(&count))
-	if count != 1 {
-		t.Fatal("duplicate login")
-	}
-	client = &http.Client{Transport: &http.Transport{}}
-	defer client.CloseIdleConnections()
-	bearer := map[string]string{"Authorization": "Bearer " + first["accessToken"].(string)}
-	profile := call("GET", "/v1/me", nil, bearer, 200)
-	if profile["id"] != first["userId"] || profile["email"] != nil || profile["displayName"] != nil {
+	tokenA := second["sessionToken"].(string)
+
+	profile := call("GET", "/v1/me", nil, bearer(tokenA), 200)
+	if profile["id"] != userID {
 		t.Fatal("unexpected profile")
 	}
-	c = challenge()
-	attempt = uuid.NewString()
-	second := login(idToken(c["nonce"], "test-audience"), proof(), 200)
-	if second["isNewUser"] != false || second["userId"] != first["userId"] {
-		t.Fatal("failed returning sign-in")
+	// The session is within the renewal window, so the response carries a replacement token.
+	renewed := header.Get("Lockin-Session-Token")
+	if renewed == "" || header.Get("Lockin-Session-Expires-At") == "" {
+		t.Fatal("missing renewal headers")
 	}
-	call("GET", "/v1/me", nil, bearer, 401)
-	bearer["Authorization"] = fmt.Sprint("Bearer ", second["accessToken"])
-	installation = uuid.NewString()
-	c = challenge()
-	attempt = uuid.NewString()
-	conflict := login(idToken(c["nonce"], "test-audience"), proof(), 409)
-	if conflict["code"] != "ACTIVE_LOGIN_EXISTS" {
-		t.Fatal(conflict)
-	}
-	call("GET", "/v1/me", nil, bearer, 200)
-	_, e = db.Exec(ctx, "UPDATE logins SET access_until=now() WHERE id=$1", second["loginSessionId"])
-	check(e)
-	if call("GET", "/v1/me", nil, bearer, 401)["code"] != "ACCESS_TOKEN_EXPIRED" {
-		t.Fatal("expiry code")
-	}
+	// Both the old and the renewed token authenticate; the old one stays valid until its own expiry.
+	call("GET", "/v1/me", nil, bearer(renewed), 200)
+	call("GET", "/v1/me", nil, bearer(tokenA), 200)
 
-	target = "https://api.example.test/v1/auth/refresh"
-	attempt = uuid.NewString()
-	body := map[string]any{"refreshToken": second["refreshToken"]}
-	renew := func(status int) map[string]any {
-		return call("POST", "/v1/auth/refresh", body, map[string]string{"Idempotency-Key": attempt, "DPoP": proof()}, status)
+	// An unknown or missing bearer is rejected.
+	if call("GET", "/v1/me", nil, bearer(uuid.NewString()), 401)["code"] != "INVALID_LOGIN" {
+		t.Fatal("expected INVALID_LOGIN")
 	}
-	headers := map[string]string{"Idempotency-Key": attempt, "DPoP": proof()}
-	pair := call("POST", "/v1/auth/refresh", body, headers, 200)
-	if call("POST", "/v1/auth/refresh", body, headers, 401)["code"] != "INVALID_DEVICE_PROOF" {
-		t.Fatal("expected a fresh proof on recovery")
-	}
-	if !reflect.DeepEqual(pair, renew(200)) || pair["refreshToken"] == second["refreshToken"] {
-		t.Fatal("rotation recovery failed")
-	}
-	bearer["Authorization"] = fmt.Sprint("Bearer ", pair["accessToken"])
-	call("GET", "/v1/me", nil, bearer, 200)
-	_, e = db.Exec(ctx, "UPDATE spent_refresh_tokens SET retry_until=TIMESTAMPTZ '2000-01-01' WHERE login_id=$1", second["loginSessionId"])
-	check(e)
-	if renew(409)["code"] != "REFRESH_RETRY_EXPIRED" {
-		t.Fatal("expected refresh delivery window to close")
-	}
-	call("GET", "/v1/me", nil, bearer, 200)
-	attempt = uuid.NewString()
-	renew(401)
-	call("GET", "/v1/me", nil, bearer, 401)
-	target = endpoint
-	c = challenge()
-	attempt = uuid.NewString()
-	third := login(idToken(c["nonce"], "test-audience"), proof(), 200)
-	target = "https://api.example.test/v1/auth/logout"
-	call("POST", "/v1/auth/logout", body, map[string]string{"DPoP": proof()}, 204)
-	bearer["Authorization"] = fmt.Sprint("Bearer ", third["accessToken"])
-	call("GET", "/v1/me", nil, bearer, 200)
-	logoutBody := map[string]any{"refreshToken": third["refreshToken"]}
-	call("POST", "/v1/auth/logout", logoutBody, map[string]string{"DPoP": proof()}, 204)
-	call("POST", "/v1/auth/logout", logoutBody, map[string]string{"DPoP": proof()}, 204)
-	call("GET", "/v1/me", nil, bearer, 401)
-	target = "https://api.example.test/v1/auth/refresh"
-	body = logoutBody
-	if renew(401)["code"] != "REAUTH_REQUIRED" {
-		t.Fatal("revoked refresh credential accepted")
-	}
-	target = endpoint
-	c = challenge()
-	attempt = uuid.NewString()
-	fourth := login(idToken(c["nonce"], "test-audience"), proof(), 200)
-	bearer["Authorization"] = fmt.Sprint("Bearer ", fourth["accessToken"])
-	call("POST", "/v1/auth/logout", nil, bearer, 204)
-	call("GET", "/v1/me", nil, bearer, 401)
+	call("GET", "/v1/me", nil, nil, 401)
+
+	// A second device signs in without displacing the first.
+	installB := uuid.NewString()
+	tokenB := signIn(idToken("test-audience"), installB, 200)["sessionToken"].(string)
+	call("GET", "/v1/me", nil, bearer(tokenB), 200)
+	call("GET", "/v1/me", nil, bearer(tokenA), 200)
+
+	// Logout revokes only the calling device, and every token of that device goes together.
+	call("POST", "/v1/auth/logout", nil, bearer(tokenA), 204)
+	call("GET", "/v1/me", nil, bearer(tokenA), 401)
+	call("GET", "/v1/me", nil, bearer(renewed), 401)
+	// A repeat against an already-revoked session still succeeds, and the other device survives.
+	call("POST", "/v1/auth/logout", nil, bearer(tokenA), 204)
+	call("GET", "/v1/me", nil, bearer(tokenB), 200)
+	// Logout with no credential is unauthorized.
+	call("POST", "/v1/auth/logout", nil, nil, 401)
 }

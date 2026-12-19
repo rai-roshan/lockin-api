@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"lockin-api/internal/auth"
@@ -10,8 +9,12 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"time"
+)
+
+const (
+	sessionLifetime = 90 * 24 * time.Hour
+	renewWindow     = 10 * 24 * time.Hour
 )
 
 func required(name string) string {
@@ -45,20 +48,13 @@ func main() {
 	client := oidc.ClientContext(ctx, &http.Client{Timeout: 5 * time.Second})
 	keys := oidc.NewRemoteKeySet(client, "https://www.googleapis.com/oauth2/v3/certs")
 	verifier := oidc.NewVerifier("https://accounts.google.com", keys, &oidc.Config{ClientID: required("GOOGLE_AUDIENCE"), SupportedSigningAlgs: []string{"RS256"}})
-	key, e := base64.StdEncoding.DecodeString(required("RETRY_KEY"))
-	if e != nil {
-		log.Fatal("invalid RETRY_KEY")
-	}
-	s, e := auth.New(db, verifier, key, strings.TrimRight(required("PUBLIC_ORIGIN"), "/")+"/v1/auth/google")
-	if e != nil {
-		log.Fatal(e)
-	}
+	s := auth.New(db, verifier, auth.NewPostgresSessions(db, sessionLifetime), renewWindow)
 	go func() {
-		ticker := time.NewTicker(time.Minute)
+		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
-			if auth.Cleanup(ctx, db) != nil {
-				log.Print("auth cleanup failed")
+			if s.DeleteExpiredSessions(ctx) != nil {
+				log.Print("session cleanup failed")
 			}
 		}
 	}()

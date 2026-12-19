@@ -1,1555 +1,1255 @@
 {
-  "openapi": "3.0.3",
-  "info": {
-    "title": "LOCK IN API",
-    "version": "0.8.0"
-  },
-  "paths": {
-    "/v1/auth/challenge": {
-      "post": {
-        "operationId": "Challenge",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Challenge"
-                },
-                "example": {
-                  "challengeId": "95236524-1118-4294-85ca-93c44c84c954",
-                  "nonce": "example-server-nonce",
-                  "expiresAt": "2026-12-13T08:05:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
+ "openapi": "3.0.3",
+ "info": {
+  "title": "LOCK IN API",
+  "version": "0.9.0"
+ },
+ "paths": {
+  "/v1/auth/google": {
+   "post": {
+    "operationId": "SignIn",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GoogleRequest"
+       },
+       "example": {
+        "googleIdToken": "<Google-signed ID token>",
+        "installationId": "95236524-1118-4294-85ca-93c44c84c954"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Signed in",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SignInResult"
         },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChallengeRequest"
-              },
-              "example": {
-                "installationId": "89b2e4ab-623e-4593-8ae9-b772209e914c",
-                "publicKey": {
-                  "kty": "EC",
-                  "crv": "P-256",
-                  "x": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",
-                  "y": "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
-                }
-              }
-            }
-          }
+        "example": {
+         "sessionToken": "example-session",
+         "expiresAt": "2027-03-13T08:00:00Z",
+         "user": {
+          "id": "8212a852-772f-482d-ae3b-4fff03ec1ab6",
+          "displayName": null,
+          "email": null
+         },
+         "isNewUser": true
         }
+       }
       }
-    },
-    "/v1/auth/google": {
-      "post": {
-        "operationId": "Login",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Login"
-                },
-                "example": {
-                  "userId": "8212a852-772f-482d-ae3b-4fff03ec1ab6",
-                  "isNewUser": true,
-                  "loginSessionId": "89b2e4ab-623e-4593-8ae9-b772209e914c",
-                  "accessToken": "example-access",
-                  "accessExpiresAt": "2026-12-13T08:15:00Z",
-                  "refreshToken": "example-refresh",
-                  "refreshExpiresAt": "2027-01-12T08:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "code": "ACTIVE_LOGIN_EXISTS",
-                  "requestId": "89b2e4ab-623e-4593-8ae9-b772209e914c"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GoogleRequest"
-              },
-              "example": {
-                "challengeId": "95236524-1118-4294-85ca-93c44c84c954",
-                "googleIdToken": "<Google-signed ID token>"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "New UUID per sign-in attempt. Preserve across retries for two minutes."
-          },
-          {
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "ES256 compact JWS. Protected header contains typ dpop+jwt and public P-256 jwk. Claims are htm POST, htu equal to the external HTTPS sign-in endpoint, iat as Unix seconds within 60 seconds, and unique jti (16\u2013128 characters). Generate a fresh proof for every delivery."
-          }
-        ]
-      }
-    },
-    "/v1/me": {
-      "get": {
-        "operationId": "Profile",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Profile"
-                },
-                "example": {
-                  "id": "8212a852-772f-482d-ae3b-4fff03ec1ab6",
-                  "displayName": null,
-                  "email": null
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "code": "ACCESS_TOKEN_EXPIRED",
-                  "requestId": "89b2e4ab-623e-4593-8ae9-b772209e914c"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/auth/refresh": {
-      "post": {
-        "operationId": "refresh",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Login"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "REFRESH_RETRY_EXPIRED: sign in again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "refreshToken"
-                ],
-                "properties": {
-                  "refreshToken": {
-                    "type": "string"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "Persist a new UUID before refreshing. Retry with the same token and UUID and a fresh device proof within two minutes."
-          },
-          {
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Fresh ES256 installation proof for POST to this endpoint."
-          }
-        ]
-      }
-    },
-    "/v1/auth/logout": {
-      "post": {
-        "operationId": "logout",
-        "responses": {
-          "400": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Request failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "Login revoked"
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "refreshToken"
-                ],
-                "properties": {
-                  "refreshToken": {
-                    "type": "string"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "in": "header",
-            "name": "DPoP",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Fresh ES256 installation proof for POST to this endpoint."
-          }
-        ],
-        "description": "Use a bearer access token, or a refreshToken body with device proof. A delayed or repeated logout revokes only its original login.",
-        "security": [
-          {
-            "bearer": []
-          },
-          {}
-        ]
-      }
-    },
-    "/v1/focus-sessions/{sessionId}/events": {
-      "post": {
-        "operationId": "syncFocusSession",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "events": {
-                    "type": "array",
-                    "items": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "sequence": {
-                              "type": "integer",
-                              "enum": [
-                                1
-                              ]
-                            },
-                            "action": {
-                              "type": "string",
-                              "enum": [
-                                "create_start"
-                              ]
-                            },
-                            "timestamp": {
-                              "type": "string",
-                              "format": "date-time"
-                            },
-                            "name": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 1024
-                            },
-                            "durationSeconds": {
-                              "type": "integer",
-                              "minimum": 60,
-                              "multipleOf": 60,
-                              "maximum": 2147483640
-                            },
-                            "categoryId": {
-                              "type": "string",
-                              "format": "uuid"
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "sequence",
-                            "action",
-                            "timestamp",
-                            "name",
-                            "durationSeconds"
-                          ]
-                        },
-                        {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "sequence": {
-                              "type": "integer",
-                              "enum": [
-                                2
-                              ]
-                            },
-                            "action": {
-                              "type": "string",
-                              "enum": [
-                                "end",
-                                "finish_early"
-                              ]
-                            },
-                            "timestamp": {
-                              "type": "string",
-                              "format": "date-time"
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "sequence",
-                            "action",
-                            "timestamp"
-                          ]
-                        }
-                      ]
-                    },
-                    "minItems": 2,
-                    "maxItems": 2
-                  }
-                },
-                "required": [
-                  "events"
-                ]
-              },
-              "examples": {
-                "legacy": {
-                  "value": {
-                    "events": [
-                      {
-                        "id": "00000000-0000-4000-8000-000000000001",
-                        "sequence": 1,
-                        "action": "create_start",
-                        "timestamp": "2026-12-15T10:00:00Z",
-                        "name": "Study",
-                        "durationSeconds": 60
-                      },
-                      {
-                        "id": "00000000-0000-4000-8000-000000000002",
-                        "sequence": 2,
-                        "action": "end",
-                        "timestamp": "2026-12-15T10:01:00Z"
-                      }
-                    ]
-                  }
-                },
-                "categorized": {
-                  "value": {
-                    "events": [
-                      {
-                        "id": "00000000-0000-4000-8000-000000000001",
-                        "sequence": 1,
-                        "action": "create_start",
-                        "timestamp": "2026-12-15T10:00:00Z",
-                        "name": "Reading",
-                        "durationSeconds": 60,
-                        "categoryId": "63ab499e-eb82-4302-8bfd-010590e9485d"
-                      },
-                      {
-                        "id": "00000000-0000-4000-8000-000000000002",
-                        "sequence": 2,
-                        "action": "end",
-                        "timestamp": "2026-12-15T10:01:00Z"
-                      }
-                    ]
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Committed or identical retry",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "sessionId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "eventIds": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "minItems": 2,
-                      "maxItems": 2
-                    }
-                  },
-                  "required": [
-                    "sessionId",
-                    "eventIds"
-                  ]
-                },
-                "example": {
-                  "sessionId": "00000000-0000-4000-8000-000000000003",
-                  "eventIds": [
-                    "00000000-0000-4000-8000-000000000001",
-                    "00000000-0000-4000-8000-000000000002"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid login or expired access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "SESSION_CONFLICT",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "INVALID_SESSION_BATCH",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SERVICE_UNAVAILABLE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "description": "Send create_start followed by end at the scheduled deadline, or finish_early from start up to but excluding the deadline. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. An identical retry returns the original event IDs. The start event may include categoryId. Name remains the immutable start-time snapshot. An owned archived category is accepted for queued uploads."
-      }
-    },
-    "/v1/focus-sessions": {
-      "get": {
-        "operationId": "FocusHistory",
-        "description": "List account sessions overlapping the half-open UTC interval, up to 48 hours. Immediate finishes are included when their start is inside the interval. Sorted by start and UUID descending. Each page has up to 100 sessions.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Completed focus sessions",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "sessions"
-                  ],
-                  "properties": {
-                    "sessions": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "id",
-                          "name",
-                          "startedAt",
-                          "endedAt",
-                          "durationSeconds",
-                          "completionReason",
-                          "categoryId"
-                        ],
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "startedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "endedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "durationSeconds": {
-                            "type": "integer"
-                          },
-                          "completionReason": {
-                            "type": "string",
-                            "enum": [
-                              "end",
-                              "finish_early"
-                            ]
-                          },
-                          "categoryId": {
-                            "type": "string",
-                            "format": "uuid",
-                            "nullable": true
-                          },
-                          "mood": {
-                            "$ref": "#/components/schemas/Mood",
-                            "description": "Present only when the person answered the check-in"
-                          }
-                        }
-                      }
-                    },
-                    "nextCursor": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "example": {
-                  "sessions": [
-                    {
-                      "id": "00112233-4455-6677-8899-aabbccddeeff",
-                      "name": "Reading",
-                      "startedAt": "2026-12-15T09:00:00Z",
-                      "endedAt": "2026-12-15T09:15:00Z",
-                      "durationSeconds": 1500,
-                      "completionReason": "finish_early",
-                      "categoryId": null
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid window or cursor",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid or expired access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
+     },
+     "400": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
+       }
       }
-    },
-    "/v1/focus-categories": {
-      "get": {
-        "operationId": "ListFocusCategories",
-        "description": "List categories owned by the authenticated account, sorted by name and ID.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "includeArchived",
-            "in": "query",
-            "schema": {
-              "type": "boolean",
-              "default": false
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Category list",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "categories": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/FocusCategory"
-                      }
-                    }
-                  },
-                  "required": [
-                    "categories"
-                  ]
-                },
-                "example": {
-                  "categories": [
-                    {
-                      "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
-                      "name": "Reading",
-                      "color": "teal",
-                      "createdAt": "2026-12-15T09:00:00Z",
-                      "updatedAt": "2026-12-15T09:00:00Z",
-                      "archivedAt": null
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid login or expired access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SERVICE_UNAVAILABLE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "INVALID_CATEGORY",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
+     },
+     "401": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
-      },
-      "post": {
-        "operationId": "CreateFocusCategory",
-        "description": "Reuse the same client-generated ID, trimmed name and colour on retry. Active names are unique within an account, ignoring case. Colour defaults to blue.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 80
-                  },
-                  "color": {
-                    "$ref": "#/components/schemas/CategoryColor"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ]
-              },
-              "example": {
-                "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
-                "name": "Reading",
-                "color": "teal"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FocusCategory"
-                },
-                "example": {
-                  "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
-                  "name": "Reading",
-                  "color": "teal",
-                  "createdAt": "2026-12-15T09:00:00Z",
-                  "updatedAt": "2026-12-15T09:00:00Z",
-                  "archivedAt": null
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "Existing ID with matching name and colour",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FocusCategory"
-                },
-                "example": {
-                  "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
-                  "name": "Reading",
-                  "color": "teal",
-                  "createdAt": "2026-12-15T09:00:00Z",
-                  "updatedAt": "2026-12-15T09:00:00Z",
-                  "archivedAt": null
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid login or expired access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SERVICE_UNAVAILABLE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "INVALID_CATEGORY",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "CATEGORY_CONFLICT (active name taken, or existing ID with a different name or colour)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
+       }
       }
-    },
-    "/v1/focus-categories/{categoryId}": {
-      "patch": {
-        "operationId": "UpdateFocusCategory",
-        "description": "Rename and/or recolour a category, or archive it. Archiving cannot be combined with other changes. Repeating an archive is safe. Archiving preserves session links and colour. updatedAt changes only when the name or colour actually changes, or on the first archive.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "categoryId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "minProperties": 1,
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 80
-                      },
-                      "color": {
-                        "$ref": "#/components/schemas/CategoryColor"
-                      }
-                    }
-                  },
-                  {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "archived": {
-                        "type": "boolean",
-                        "enum": [
-                          true
-                        ]
-                      }
-                    },
-                    "required": [
-                      "archived"
-                    ]
-                  }
-                ]
-              },
-              "examples": {
-                "recolour": {
-                  "value": {
-                    "color": "purple"
-                  }
-                },
-                "rename": {
-                  "value": {
-                    "name": "Deep work",
-                    "color": "purple"
-                  }
-                },
-                "archive": {
-                  "value": {
-                    "archived": true
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated category",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FocusCategory"
-                },
-                "example": {
-                  "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
-                  "name": "Reading",
-                  "color": "teal",
-                  "createdAt": "2026-12-15T09:00:00Z",
-                  "updatedAt": "2026-12-15T10:00:00Z",
-                  "archivedAt": "2026-12-15T10:00:00Z"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid login or expired access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SERVICE_UNAVAILABLE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "INVALID_CATEGORY",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "CATEGORY_CONFLICT",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "CATEGORY_NOT_FOUND",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
+     },
+     "503": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
+       }
       }
-    },
-    "/v1/focus-sessions/{sessionId}/feedback": {
-      "post": {
-        "operationId": "submitSessionFeedback",
-        "summary": "Optional, write-once mood check-in for an uploaded focus session",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "mood": {
-                    "$ref": "#/components/schemas/Mood"
-                  },
-                  "submittedAt": {
-                    "type": "string",
-                    "format": "date-time",
-                    "description": "When the person answered, on the phone's clock. Not before the session started, at most 5 minutes ahead of the server."
-                  }
-                },
-                "required": [
-                  "mood",
-                  "submittedAt"
-                ]
-              },
-              "example": {
-                "mood": "great",
-                "submittedAt": "2026-12-15T10:01:05Z"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Saved",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionFeedback"
-                },
-                "example": {
-                  "sessionId": "00000000-0000-4000-8000-000000000003",
-                  "mood": "great",
-                  "submittedAt": "2026-12-15T10:01:05Z"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "Same mood already saved (retry); the stored answer",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionFeedback"
-                },
-                "example": {
-                  "sessionId": "00000000-0000-4000-8000-000000000003",
-                  "mood": "great",
-                  "submittedAt": "2026-12-15T10:01:05Z"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid login or expired access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "SESSION_NOT_FOUND: the session is not uploaded yet or belongs to another account",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "FEEDBACK_EXISTS: a different mood is already saved; feedback is write-once",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "INVALID_FEEDBACK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "SERVICE_UNAVAILABLE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
+     }
     }
+   }
   },
-  "components": {
-    "schemas": {
-      "Key": {
-        "type": "object",
-        "required": [
-          "kty",
-          "crv",
-          "x",
-          "y"
-        ],
-        "properties": {
-          "kty": {
-            "enum": [
-              "EC"
-            ],
-            "type": "string"
-          },
-          "crv": {
-            "enum": [
-              "P-256"
-            ],
-            "type": "string"
-          },
-          "x": {
-            "type": "string"
-          },
-          "y": {
-            "type": "string"
-          }
+  "/v1/me": {
+   "get": {
+    "operationId": "Profile",
+    "responses": {
+     "200": {
+      "description": "Success",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Profile"
         },
-        "additionalProperties": false
+        "example": {
+         "id": "8212a852-772f-482d-ae3b-4fff03ec1ab6",
+         "displayName": null,
+         "email": null
+        }
+       }
       },
-      "ChallengeRequest": {
-        "type": "object",
-        "required": [
-          "installationId",
-          "publicKey"
-        ],
-        "properties": {
-          "installationId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "publicKey": {
-            "$ref": "#/components/schemas/Key"
-          }
+      "headers": {
+       "Lockin-Session-Token": {
+        "required": false,
+        "description": "A replacement session token issued when the current session is near expiry. Adopt it if its expiry is later than the stored one.",
+        "schema": {
+         "type": "string"
+        }
+       },
+       "Lockin-Session-Expires-At": {
+        "required": false,
+        "description": "Absolute UTC expiry of the replacement token.",
+        "schema": {
+         "type": "string",
+         "format": "date-time"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         },
-        "additionalProperties": false
-      },
-      "Challenge": {
-        "type": "object",
-        "required": [
-          "challengeId",
-          "nonce",
-          "expiresAt"
-        ],
-        "properties": {
-          "challengeId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "nonce": {
-            "type": "string"
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "GoogleRequest": {
-        "type": "object",
-        "required": [
-          "challengeId",
-          "googleIdToken"
-        ],
-        "properties": {
-          "challengeId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "googleIdToken": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "Login": {
-        "type": "object",
-        "required": [
-          "userId",
-          "isNewUser",
-          "loginSessionId",
-          "accessToken",
-          "accessExpiresAt",
-          "refreshToken",
-          "refreshExpiresAt"
-        ],
-        "properties": {
-          "userId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "isNewUser": {
-            "type": "boolean"
-          },
-          "loginSessionId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "accessToken": {
-            "type": "string"
-          },
-          "accessExpiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "refreshToken": {
-            "type": "string"
-          },
-          "refreshExpiresAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "Profile": {
-        "type": "object",
-        "required": [
-          "id",
-          "displayName",
-          "email"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "displayName": {
-            "type": "string",
-            "nullable": true
-          },
-          "email": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "Error": {
-        "type": "object",
-        "required": [
-          "code",
-          "requestId"
-        ],
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
-      "FocusCategory": {
+        "example": {
+         "code": "INVALID_LOGIN",
+         "requestId": "89b2e4ab-623e-4593-8ae9-b772209e914c"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/v1/auth/logout": {
+   "post": {
+    "operationId": "Logout",
+    "description": "Revoke the calling device's session. A repeat against an already-revoked session also returns 204.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Session revoked"
+     },
+     "401": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Request failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/focus-sessions/{sessionId}/events": {
+   "post": {
+    "operationId": "syncFocusSession",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sessionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "id": {
+         "events": {
+          "type": "array",
+          "items": {
+           "oneOf": [
+            {
+             "type": "object",
+             "additionalProperties": false,
+             "properties": {
+              "id": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "sequence": {
+               "type": "integer",
+               "enum": [
+                1
+               ]
+              },
+              "action": {
+               "type": "string",
+               "enum": [
+                "create_start"
+               ]
+              },
+              "timestamp": {
+               "type": "string",
+               "format": "date-time"
+              },
+              "name": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 1024
+              },
+              "durationSeconds": {
+               "type": "integer",
+               "minimum": 60,
+               "multipleOf": 60,
+               "maximum": 2147483640
+              },
+              "categoryId": {
+               "type": "string",
+               "format": "uuid"
+              }
+             },
+             "required": [
+              "id",
+              "sequence",
+              "action",
+              "timestamp",
+              "name",
+              "durationSeconds"
+             ]
+            },
+            {
+             "type": "object",
+             "additionalProperties": false,
+             "properties": {
+              "id": {
+               "type": "string",
+               "format": "uuid"
+              },
+              "sequence": {
+               "type": "integer",
+               "enum": [
+                2
+               ]
+              },
+              "action": {
+               "type": "string",
+               "enum": [
+                "end",
+                "finish_early"
+               ]
+              },
+              "timestamp": {
+               "type": "string",
+               "format": "date-time"
+              }
+             },
+             "required": [
+              "id",
+              "sequence",
+              "action",
+              "timestamp"
+             ]
+            }
+           ]
+          },
+          "minItems": 2,
+          "maxItems": 2
+         }
+        },
+        "required": [
+         "events"
+        ]
+       },
+       "examples": {
+        "legacy": {
+         "value": {
+          "events": [
+           {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "sequence": 1,
+            "action": "create_start",
+            "timestamp": "2026-12-15T10:00:00Z",
+            "name": "Study",
+            "durationSeconds": 60
+           },
+           {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "sequence": 2,
+            "action": "end",
+            "timestamp": "2026-12-15T10:01:00Z"
+           }
+          ]
+         }
+        },
+        "categorized": {
+         "value": {
+          "events": [
+           {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "sequence": 1,
+            "action": "create_start",
+            "timestamp": "2026-12-15T10:00:00Z",
+            "name": "Reading",
+            "durationSeconds": 60,
+            "categoryId": "63ab499e-eb82-4302-8bfd-010590e9485d"
+           },
+           {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "sequence": 2,
+            "action": "end",
+            "timestamp": "2026-12-15T10:01:00Z"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Committed or identical retry",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "sessionId": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "eventIds": {
+           "type": "array",
+           "items": {
             "type": "string",
             "format": "uuid"
+           },
+           "minItems": 2,
+           "maxItems": 2
+          }
+         },
+         "required": [
+          "sessionId",
+          "eventIds"
+         ]
+        },
+        "example": {
+         "sessionId": "00000000-0000-4000-8000-000000000003",
+         "eventIds": [
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000002"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "SESSION_CONFLICT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "INVALID_SESSION_BATCH",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "description": "Send create_start followed by end at the scheduled deadline, or finish_early from start up to but excluding the deadline. Use stable UUIDs and RFC 3339 timestamps at microsecond or coarser precision. An identical retry returns the original event IDs. The start event may include categoryId. Name remains the immutable start-time snapshot. An owned archived category is accepted for queued uploads."
+   }
+  },
+  "/v1/focus-sessions": {
+   "get": {
+    "operationId": "FocusHistory",
+    "description": "List account sessions overlapping the half-open UTC interval, up to 48 hours. Immediate finishes are included when their start is inside the interval. Sorted by start and UUID descending. Each page has up to 100 sessions.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Completed focus sessions",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "sessions"
+         ],
+         "properties": {
+          "sessions": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "id",
+             "name",
+             "startedAt",
+             "endedAt",
+             "durationSeconds",
+             "completionReason",
+             "categoryId"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "format": "uuid"
+             },
+             "name": {
+              "type": "string"
+             },
+             "startedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "endedAt": {
+              "type": "string",
+              "format": "date-time"
+             },
+             "durationSeconds": {
+              "type": "integer"
+             },
+             "completionReason": {
+              "type": "string",
+              "enum": [
+               "end",
+               "finish_early"
+              ]
+             },
+             "categoryId": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+             },
+             "mood": {
+              "$ref": "#/components/schemas/Mood",
+              "description": "Present only when the person answered the check-in"
+             }
+            }
+           }
           },
-          "name": {
+          "nextCursor": {
+           "type": "string"
+          }
+         }
+        },
+        "example": {
+         "sessions": [
+          {
+           "id": "00112233-4455-6677-8899-aabbccddeeff",
+           "name": "Reading",
+           "startedAt": "2026-12-15T09:00:00Z",
+           "endedAt": "2026-12-15T09:15:00Z",
+           "durationSeconds": 1500,
+           "completionReason": "finish_early",
+           "categoryId": null
+          }
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid window or cursor",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Service unavailable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/focus-categories": {
+   "get": {
+    "operationId": "ListFocusCategories",
+    "description": "List categories owned by the authenticated account, sorted by name and ID.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "includeArchived",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Category list",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "categories": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/FocusCategory"
+           }
+          }
+         },
+         "required": [
+          "categories"
+         ]
+        },
+        "example": {
+         "categories": [
+          {
+           "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+           "name": "Reading",
+           "color": "teal",
+           "createdAt": "2026-12-15T09:00:00Z",
+           "updatedAt": "2026-12-15T09:00:00Z",
+           "archivedAt": null
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "INVALID_CATEGORY",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "CreateFocusCategory",
+    "description": "Reuse the same client-generated ID, trimmed name and colour on retry. Active names are unique within an account, ignoring case. Colour defaults to blue.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+         },
+         "color": {
+          "$ref": "#/components/schemas/CategoryColor"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ]
+       },
+       "example": {
+        "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+        "name": "Reading",
+        "color": "teal"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FocusCategory"
+        },
+        "example": {
+         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "name": "Reading",
+         "color": "teal",
+         "createdAt": "2026-12-15T09:00:00Z",
+         "updatedAt": "2026-12-15T09:00:00Z",
+         "archivedAt": null
+        }
+       }
+      }
+     },
+     "200": {
+      "description": "Existing ID with matching name and colour",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FocusCategory"
+        },
+        "example": {
+         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "name": "Reading",
+         "color": "teal",
+         "createdAt": "2026-12-15T09:00:00Z",
+         "updatedAt": "2026-12-15T09:00:00Z",
+         "archivedAt": null
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "INVALID_CATEGORY",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "CATEGORY_CONFLICT (active name taken, or existing ID with a different name or colour)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/focus-categories/{categoryId}": {
+   "patch": {
+    "operationId": "UpdateFocusCategory",
+    "description": "Rename and/or recolour a category, or archive it. Archiving cannot be combined with other changes. Repeating an archive is safe. Archiving preserves session links and colour. updatedAt changes only when the name or colour actually changes, or on the first archive.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "categoryId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "oneOf": [
+         {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+           "name": {
             "type": "string",
             "minLength": 1,
             "maxLength": 80
-          },
-          "color": {
+           },
+           "color": {
             "$ref": "#/components/schemas/CategoryColor"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "archivedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
+           }
           }
+         },
+         {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "archived": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "archived"
+          ]
+         }
+        ]
+       },
+       "examples": {
+        "recolour": {
+         "value": {
+          "color": "purple"
+         }
         },
-        "required": [
-          "id",
-          "name",
-          "color",
-          "createdAt",
-          "updatedAt",
-          "archivedAt"
-        ]
-      },
-      "CategoryColor": {
-        "type": "string",
-        "enum": [
-          "blue",
-          "green",
-          "orange",
-          "red",
-          "purple",
-          "teal",
-          "pink",
-          "graphite"
-        ],
-        "description": "Palette key. The client maps each key to its own accent colour; unknown keys should fall back to blue."
-      },
-      "Mood": {
-        "type": "string",
-        "enum": [
-          "neutral",
-          "good",
-          "great"
-        ]
-      },
-      "SessionFeedback": {
+        "rename": {
+         "value": {
+          "name": "Deep work",
+          "color": "purple"
+         }
+        },
+        "archive": {
+         "value": {
+          "archived": true
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Updated category",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FocusCategory"
+        },
+        "example": {
+         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "name": "Reading",
+         "color": "teal",
+         "createdAt": "2026-12-15T09:00:00Z",
+         "updatedAt": "2026-12-15T10:00:00Z",
+         "archivedAt": "2026-12-15T10:00:00Z"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "INVALID_CATEGORY",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "CATEGORY_CONFLICT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "CATEGORY_NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/focus-sessions/{sessionId}/feedback": {
+   "post": {
+    "operationId": "submitSessionFeedback",
+    "summary": "Optional, write-once mood check-in for an uploaded focus session",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sessionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "sessionId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "mood": {
-            "$ref": "#/components/schemas/Mood"
-          },
-          "submittedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
+         "mood": {
+          "$ref": "#/components/schemas/Mood"
+         },
+         "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the person answered, on the phone's clock. Not before the session started, at most 5 minutes ahead of the server."
+         }
         },
         "required": [
-          "sessionId",
-          "mood",
-          "submittedAt"
+         "mood",
+         "submittedAt"
         ]
+       },
+       "example": {
+        "mood": "great",
+        "submittedAt": "2026-12-15T10:01:05Z"
+       }
       }
+     }
     },
-    "securitySchemes": {
-      "bearer": {
-        "type": "http",
-        "scheme": "bearer"
+    "responses": {
+     "201": {
+      "description": "Saved",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionFeedback"
+        },
+        "example": {
+         "sessionId": "00000000-0000-4000-8000-000000000003",
+         "mood": "great",
+         "submittedAt": "2026-12-15T10:01:05Z"
+        }
+       }
       }
+     },
+     "200": {
+      "description": "Same mood already saved (retry); the stored answer",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionFeedback"
+        },
+        "example": {
+         "sessionId": "00000000-0000-4000-8000-000000000003",
+         "mood": "great",
+         "submittedAt": "2026-12-15T10:01:05Z"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "SESSION_NOT_FOUND: the session is not uploaded yet or belongs to another account",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "FEEDBACK_EXISTS: a different mood is already saved; feedback is write-once",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "INVALID_FEEDBACK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
     }
+   }
   }
+ },
+ "components": {
+  "schemas": {
+   "GoogleRequest": {
+    "type": "object",
+    "required": [
+     "googleIdToken",
+     "installationId"
+    ],
+    "properties": {
+     "googleIdToken": {
+      "type": "string"
+     },
+     "installationId": {
+      "type": "string",
+      "format": "uuid"
+     }
+    },
+    "additionalProperties": false
+   },
+   "Profile": {
+    "type": "object",
+    "required": [
+     "id",
+     "displayName",
+     "email"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "displayName": {
+      "type": "string",
+      "nullable": true
+     },
+     "email": {
+      "type": "string",
+      "nullable": true
+     }
+    },
+    "additionalProperties": false
+   },
+   "Error": {
+    "type": "object",
+    "required": [
+     "code",
+     "requestId"
+    ],
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "requestId": {
+      "type": "string",
+      "format": "uuid"
+     }
+    },
+    "additionalProperties": false
+   },
+   "FocusCategory": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+     },
+     "color": {
+      "$ref": "#/components/schemas/CategoryColor"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "archivedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "color",
+     "createdAt",
+     "updatedAt",
+     "archivedAt"
+    ]
+   },
+   "CategoryColor": {
+    "type": "string",
+    "enum": [
+     "blue",
+     "green",
+     "orange",
+     "red",
+     "purple",
+     "teal",
+     "pink",
+     "graphite"
+    ],
+    "description": "Palette key. The client maps each key to its own accent colour; unknown keys should fall back to blue."
+   },
+   "Mood": {
+    "type": "string",
+    "enum": [
+     "neutral",
+     "good",
+     "great"
+    ]
+   },
+   "SessionFeedback": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "mood": {
+      "$ref": "#/components/schemas/Mood"
+     },
+     "submittedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "sessionId",
+     "mood",
+     "submittedAt"
+    ]
+   },
+   "SignInResult": {
+    "type": "object",
+    "required": [
+     "sessionToken",
+     "expiresAt",
+     "user",
+     "isNewUser"
+    ],
+    "properties": {
+     "sessionToken": {
+      "type": "string"
+     },
+     "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "user": {
+      "$ref": "#/components/schemas/Profile"
+     },
+     "isNewUser": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  }
+ }
 }

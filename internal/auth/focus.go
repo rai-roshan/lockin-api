@@ -67,7 +67,7 @@ func (b Batch) valid() bool {
 		return false
 	}
 }
-func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Batch) (Receipt, error) {
+func (s *Service) SyncFocus(ctx context.Context, userID, session string, batch Batch) (Receipt, error) {
 	var receipt Receipt
 	id, err := uuid.Parse(session)
 	if err != nil || id == uuid.Nil || !batch.valid() {
@@ -78,7 +78,7 @@ func (s *Service) SyncFocus(ctx context.Context, token, session string, batch Ba
 		return receipt, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockFocusOwner(ctx, tx, token)
+	owner, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return receipt, err
 	}
@@ -131,26 +131,14 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array(
 	return Receipt{id, []uuid.UUID{a.ID, z.ID}}, tx.Commit(ctx)
 }
 
-func lockFocusOwner(ctx context.Context, tx pgx.Tx, token string) (string, error) {
-	// Acquire the account lock before the login lock, as in sign-in.
+// lockOwner locks a user's row so one device's concurrent uploads serialise: a retry that
+// arrives while the first write is still open sees that write instead of a duplicate-key error.
+// The session was already validated by the middleware, so no token is re-checked here.
+func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (string, error) {
 	var owner string
-	err := tx.QueryRow(ctx, `SELECT u.id FROM users u JOIN logins l ON l.user_id=u.id WHERE l.access_hash=$1 FOR UPDATE OF u`, digest(token)).Scan(&owner)
+	err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", Unauthorized
 	}
-	if err != nil {
-		return "", err
-	}
-	var expired bool
-	err = tx.QueryRow(ctx, `SELECT access_until<=clock_timestamp() FROM logins WHERE user_id=$1 AND access_hash=$2 AND active AND refresh_until>clock_timestamp() FOR UPDATE`, owner, digest(token)).Scan(&expired)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", Unauthorized
-	}
-	if err != nil {
-		return "", err
-	}
-	if expired {
-		return "", Expired
-	}
-	return owner, nil
+	return owner, err
 }

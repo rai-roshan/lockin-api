@@ -36,10 +36,7 @@ func TestSessionFeedback(t *testing.T) {
 	if err = auth.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := auth.New(db, nil, make([]byte, 32), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
 	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.json")
 	if err != nil {
 		t.Fatal(err)
@@ -49,18 +46,19 @@ func TestSessionFeedback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := func() string {
+	user := func() (uuid.UUID, string) {
 		owner, token := uuid.New(), uuid.NewString()
 		hash := sha256.Sum256([]byte(token))
 		if _, err := db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO logins(user_id,installation,device_key,access_hash,refresh_hash,access_until,refresh_until) VALUES($1,$2,'test',$3,$4,now()+interval '1 hour',now()+interval '1 day')`, owner, uuid.New(), hash[:], []byte(uuid.NewString())); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '90 days')", owner, uuid.New(), hash[:]); err != nil {
 			t.Fatal(err)
 		}
-		return token
+		return owner, token
 	}
-	token, other := user(), user()
+	ownerID, token := user()
+	_, other := user()
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	session := uuid.NewString()
 	name, seconds := "Reading", int64(600)
@@ -68,7 +66,7 @@ func TestSessionFeedback(t *testing.T) {
 		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: start, Name: &name, Duration: &seconds},
 		{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: start.Add(10 * time.Minute)},
 	}}
-	if _, err = svc.SyncFocus(ctx, token, session, batch); err != nil {
+	if _, err = svc.SyncFocus(ctx, ownerID.String(), session, batch); err != nil {
 		t.Fatal(err)
 	}
 	handler := httpapi.New(svc)
@@ -138,7 +136,7 @@ func TestSessionFeedback(t *testing.T) {
 		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: start.Add(20 * time.Minute), Name: &name, Duration: &seconds},
 		{ID: uuid.New(), Sequence: 2, Action: "finish_early", Timestamp: start.Add(25 * time.Minute)},
 	}}
-	if _, err = svc.SyncFocus(ctx, token, plain, batch2); err != nil {
+	if _, err = svc.SyncFocus(ctx, ownerID.String(), plain, batch2); err != nil {
 		t.Fatal(err)
 	}
 	query := url.Values{"from": {start.Add(-time.Minute).Format(time.RFC3339)}, "to": {start.Add(time.Hour).Format(time.RFC3339)}}
