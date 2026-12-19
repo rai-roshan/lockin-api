@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LOCK IN API",
-    "version": "0.7.0"
+    "version": "0.8.0"
   },
   "paths": {
     "/v1/auth/challenge": {
@@ -738,6 +738,10 @@
                             "type": "string",
                             "format": "uuid",
                             "nullable": true
+                          },
+                          "mood": {
+                            "$ref": "#/components/schemas/Mood",
+                            "description": "Present only when the person answered the check-in"
                           }
                         }
                       }
@@ -1154,6 +1158,139 @@
           }
         }
       }
+    },
+    "/v1/focus-sessions/{sessionId}/feedback": {
+      "post": {
+        "operationId": "submitSessionFeedback",
+        "summary": "Optional, write-once mood check-in for an uploaded focus session",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mood": {
+                    "$ref": "#/components/schemas/Mood"
+                  },
+                  "submittedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "When the person answered, on the phone's clock. Not before the session started, at most 5 minutes ahead of the server."
+                  }
+                },
+                "required": [
+                  "mood",
+                  "submittedAt"
+                ]
+              },
+              "example": {
+                "mood": "great",
+                "submittedAt": "2026-12-15T10:01:05Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFeedback"
+                },
+                "example": {
+                  "sessionId": "00000000-0000-4000-8000-000000000003",
+                  "mood": "great",
+                  "submittedAt": "2026-12-15T10:01:05Z"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Same mood already saved (retry); the stored answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFeedback"
+                },
+                "example": {
+                  "sessionId": "00000000-0000-4000-8000-000000000003",
+                  "mood": "great",
+                  "submittedAt": "2026-12-15T10:01:05Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid login or expired access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SESSION_NOT_FOUND: the session is not uploaded yet or belongs to another account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "FEEDBACK_EXISTS: a different mood is already saved; feedback is write-once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_FEEDBACK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1376,6 +1513,36 @@
           "graphite"
         ],
         "description": "Palette key. The client maps each key to its own accent colour; unknown keys should fall back to blue."
+      },
+      "Mood": {
+        "type": "string",
+        "enum": [
+          "neutral",
+          "good",
+          "great"
+        ]
+      },
+      "SessionFeedback": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mood": {
+            "$ref": "#/components/schemas/Mood"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "sessionId",
+          "mood",
+          "submittedAt"
+        ]
       }
     },
     "securitySchemes": {

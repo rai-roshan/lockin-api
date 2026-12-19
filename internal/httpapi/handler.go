@@ -36,11 +36,11 @@ func wrap(fn endpoint) http.HandlerFunc {
 				switch f {
 				case auth.Invalid:
 					status = 400
-				case auth.InvalidBatch, auth.InvalidCategory:
+				case auth.InvalidBatch, auth.InvalidCategory, auth.InvalidFeedback:
 					status = 422
-				case auth.CategoryNotFound:
+				case auth.CategoryNotFound, auth.SessionNotFound:
 					status = http.StatusNotFound
-				case auth.CategoryConflict, auth.SessionConflict, auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
+				case auth.CategoryConflict, auth.SessionConflict, auth.FeedbackExists, auth.Conflict, auth.RetryExpired, auth.RecoveryExpired:
 					status = 409
 				default:
 					status = 401
@@ -138,5 +138,6 @@ func New(s *auth.Service) http.Handler {
 		return s.FocusHistory(r.Context(), token, q.Get("from"), q.Get("to"), q.Get("cursor"))
 	}))
 	registerCategoryRoutes(m, s)
+	registerFeedbackRoutes(m, s)
 	return m
 }

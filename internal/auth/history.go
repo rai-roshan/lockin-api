@@ -17,6 +17,7 @@ type FocusSummary struct {
 	Duration   int        `json:"durationSeconds"`
 	Reason     string     `json:"completionReason"`
 	CategoryID *uuid.UUID `json:"categoryId"`
+	Mood       *string    `json:"mood,omitempty"`
 }
 
 type FocusPage struct {
@@ -57,10 +58,11 @@ func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor stri
 	}
 	rows, err := s.db.Query(ctx, `
         SELECT f.id,f.name,f.started_at,f.ended_at,f.duration_seconds,
-               COALESCE(f.completion_reason,e.payload->>'action'), f.category_id
+               COALESCE(f.completion_reason,e.payload->>'action'), f.category_id, fb.mood
         FROM focus_sessions f
         LEFT JOIN session_events e ON f.completion_reason IS NULL AND e.owner_id=f.owner_id
             AND e.session_id=f.id AND e.sequence=2
+        LEFT JOIN focus_session_feedback fb ON fb.owner_id=f.owner_id AND fb.session_id=f.id
         WHERE f.owner_id=$1 AND f.started_at<$3 AND
             (f.ended_at>$2 OR (f.ended_at=f.started_at AND f.started_at>=$2))
             AND ($4::timestamptz IS NULL OR (f.started_at,f.id)<($4,$5))
@@ -72,7 +74,7 @@ func (s *Service) FocusHistory(ctx context.Context, token, from, to, cursor stri
 	page.Sessions = make([]FocusSummary, 0)
 	for rows.Next() {
 		var item FocusSummary
-		if err = rows.Scan(&item.ID, &item.Name, &item.Start, &item.End, &item.Duration, &item.Reason, &item.CategoryID); err != nil {
+		if err = rows.Scan(&item.ID, &item.Name, &item.Start, &item.End, &item.Duration, &item.Reason, &item.CategoryID, &item.Mood); err != nil {
 			return page, err
 		}
 		item.Start = item.Start.UTC()
