@@ -171,9 +171,6 @@ func TestSessionFeedback(t *testing.T) {
 	}
 
 	// Feedback goes with its session.
-	if _, err = db.Exec(ctx, "DELETE FROM session_events WHERE session_id=$1", session); err != nil {
-		t.Fatal(err)
-	}
 	if _, err = db.Exec(ctx, "DELETE FROM focus_sessions WHERE id=$1", session); err != nil {
 		t.Fatal(err)
 	}
