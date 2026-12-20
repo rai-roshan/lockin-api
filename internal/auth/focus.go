@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -12,140 +11,140 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const InvalidBatch Fault = "INVALID_SESSION_BATCH"
+const InvalidSession Fault = "INVALID_SESSION"
 const SessionConflict Fault = "SESSION_CONFLICT"
 
-type FocusEvent struct {
-	ID         uuid.UUID  `json:"id"`
-	Sequence   int        `json:"sequence"`
-	Action     string     `json:"action"`
-	Timestamp  time.Time  `json:"timestamp"`
-	Name       *string    `json:"name,omitempty"`
-	Duration   *int64     `json:"durationSeconds,omitempty"`
-	CategoryID *uuid.UUID `json:"categoryId,omitempty"`
-}
-type Batch struct {
-	Events []FocusEvent `json:"events"`
-}
-type Receipt struct {
-	Session uuid.UUID   `json:"sessionId"`
-	Events  []uuid.UUID `json:"eventIds"`
+type FocusSession struct {
+	ClientID         uuid.UUID  `json:"clientId"`
+	Name             string     `json:"name"`
+	CategoryID       *uuid.UUID `json:"categoryId,omitempty"`
+	StartedAt        time.Time  `json:"startedAt"`
+	EndedAt          time.Time  `json:"endedAt"`
+	DurationSeconds  int64      `json:"durationSeconds"`
+	CompletionReason string     `json:"completionReason"`
+	Mood             *string    `json:"mood,omitempty"`
+	MoodSubmittedAt  *time.Time `json:"moodSubmittedAt,omitempty"`
 }
 
-func (b Batch) valid() bool {
-	if len(b.Events) != 2 {
+type SessionReceipt struct {
+	ClientID string `json:"clientId"`
+	ServerID int64  `json:"serverId"`
+}
+
+func validSessionMood(mood string) bool {
+	return mood == "neutral" || mood == "good" || mood == "great" || mood == "skipped"
+}
+
+func (s FocusSession) valid() bool {
+	if s.ClientID == uuid.Nil {
 		return false
 	}
-	a, z := b.Events[0], b.Events[1]
-	if a.ID == uuid.Nil || z.ID == uuid.Nil || a.ID == z.ID {
+	name := strings.TrimSpace(s.Name)
+	if name == "" || utf8.RuneCountInString(name) > 1024 || strings.ContainsRune(name, 0) {
 		return false
 	}
-	if a.Sequence != 1 || z.Sequence != 2 || a.Action != "create_start" {
+	if s.CategoryID != nil && *s.CategoryID == uuid.Nil {
 		return false
 	}
-	if a.Name == nil || strings.TrimSpace(*a.Name) == "" || utf8.RuneCountInString(*a.Name) > 1024 || strings.ContainsRune(*a.Name, 0) {
+	if s.DurationSeconds <= 0 || s.DurationSeconds > 86400 || s.DurationSeconds%60 != 0 {
 		return false
 	}
-	if z.Name != nil || z.Duration != nil || z.CategoryID != nil || a.Duration == nil ||
-		(a.CategoryID != nil && *a.CategoryID == uuid.Nil) {
+	if s.StartedAt.IsZero() || s.StartedAt.Nanosecond()%1000 != 0 || s.EndedAt.Nanosecond()%1000 != 0 {
 		return false
 	}
-	seconds := *a.Duration
-	if seconds <= 0 || seconds > 86400 || seconds%60 != 0 {
-		return false
-	}
-	if a.Timestamp.IsZero() || a.Timestamp.Nanosecond()%1000 != 0 || z.Timestamp.Nanosecond()%1000 != 0 {
-		return false
-	}
-	deadline := a.Timestamp.Add(time.Duration(seconds) * time.Second)
-	switch z.Action {
+	deadline := s.StartedAt.Add(time.Duration(s.DurationSeconds) * time.Second)
+	switch s.CompletionReason {
 	case "end":
-		return z.Timestamp.Equal(deadline)
+		if !s.EndedAt.Equal(deadline) {
+			return false
+		}
 	case "finish_early":
-		return !z.Timestamp.Before(a.Timestamp) && z.Timestamp.Before(deadline)
+		if s.EndedAt.Before(s.StartedAt) || !s.EndedAt.Before(deadline) {
+			return false
+		}
 	default:
 		return false
 	}
-}
-func (s *Service) SyncFocus(ctx context.Context, userID, session string, batch Batch) (Receipt, error) {
-	var receipt Receipt
-	id, err := uuid.Parse(session)
-	if err != nil || id == uuid.Nil || !batch.valid() {
-		return receipt, InvalidBatch
+	if s.Mood != nil {
+		if !validSessionMood(*s.Mood) {
+			return false
+		}
+		if s.MoodSubmittedAt == nil || s.MoodSubmittedAt.IsZero() {
+			return false
+		}
+		if s.MoodSubmittedAt.Before(s.StartedAt) {
+			return false
+		}
 	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return receipt, err
-	}
-	defer tx.Rollback(ctx)
-	owner, err := lockOwner(ctx, tx, userID)
-	if err != nil {
-		return receipt, err
-	}
-	receipt, err = applyFocus(ctx, tx, owner, id, batch)
-	if err != nil {
-		return receipt, err
-	}
-	return receipt, tx.Commit(ctx)
+	return true
 }
 
-// applyFocus writes one already-validated session within an open transaction or savepoint, under a
-// held owner lock. It is shared by the single-session endpoint and the bulk /v1/sync endpoint, and
-// does not begin or commit the transaction itself.
-func applyFocus(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID, batch Batch) (Receipt, error) {
-	var receipt Receipt
-	a, z := batch.Events[0], batch.Events[1]
-	a.Timestamp = a.Timestamp.UTC()
-	z.Timestamp = z.Timestamp.UTC()
-	pa, err := json.Marshal(a)
+func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusSession) (SessionReceipt, error) {
+	var receipt SessionReceipt
+	session.StartedAt = session.StartedAt.UTC()
+	session.EndedAt = session.EndedAt.UTC()
+
+	var existingServerID int64
+	err := tx.QueryRow(ctx, `SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
+		ownerIntID, session.ClientID).Scan(&existingServerID)
+	if err == nil {
+		return SessionReceipt{ClientID: session.ClientID.String(), ServerID: existingServerID}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return receipt, err
+	}
+
+	var collision bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM focus_sessions
+		WHERE owner_int_id=$1 AND $2::timestamptz<$3::timestamptz
+		AND started_at<ended_at AND started_at<$3 AND ended_at>$2
+		AND started_at>$2::timestamptz - interval '24 hours')`,
+		ownerIntID, session.StartedAt, session.EndedAt).Scan(&collision)
 	if err != nil {
 		return receipt, err
 	}
-	pz, err := json.Marshal(z)
-	if err != nil {
-		return receipt, err
+	if collision {
+		return receipt, SessionConflict
 	}
-	var matches, collision bool
-	err = tx.QueryRow(ctx, `SELECT
- COALESCE((SELECT event_fingerprint = sha256(convert_to('v1:' || jsonb_build_array($3::jsonb,$4::jsonb)::text,'UTF8'))
-     FROM focus_sessions WHERE owner_id=$1 AND id=$2), false),
- EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5::timestamptz<$6::timestamptz AND started_at<ended_at AND started_at<$6 AND ended_at>$5 AND started_at>$5::timestamptz - interval '24 hours'))) OR
- EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (start_event_id IN ($7,$8) OR end_event_id IN ($7,$8)))`,
-		owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
-	if err != nil {
-		return receipt, err
-	}
-	if !matches {
-		if collision {
-			return receipt, SessionConflict
+
+	if session.CategoryID != nil {
+		var owned bool
+		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND id=$2)",
+			ownerIntID, *session.CategoryID).Scan(&owned)
+		if err != nil {
+			return receipt, err
 		}
-		if a.CategoryID != nil {
-			var owned bool
-			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_id=$1 AND id=$2)", owner, *a.CategoryID).Scan(&owned)
-			if err != nil {
-				return receipt, err
-			}
-			if !owned {
-				return receipt, InvalidBatch
-			}
+		if !owned {
+			return receipt, InvalidSession
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint,category_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array($10::jsonb,$11::jsonb)::text,'UTF8')),$12)`, owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration, z.Action, a.ID, z.ID, pa, pz, a.CategoryID)
+	}
+
+	var serverID int64
+	err = tx.QueryRow(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING server_id`,
+		ownerIntID, session.ClientID, strings.TrimSpace(session.Name), session.StartedAt, session.EndedAt,
+		session.DurationSeconds, session.CompletionReason, session.CategoryID).Scan(&serverID)
+	if err != nil {
+		return receipt, err
+	}
+
+	if session.Mood != nil && *session.Mood != "skipped" {
+		submitted := session.MoodSubmittedAt.UTC().Truncate(time.Microsecond)
+		_, err = tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+			VALUES ($1,$2,$3)`, serverID, *session.Mood, submitted)
 		if err != nil {
 			return receipt, err
 		}
 	}
-	return Receipt{id, []uuid.UUID{a.ID, z.ID}}, nil
+
+	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID}, nil
 }
 
-// lockOwner locks a user's row so one device's concurrent uploads serialise: a retry that
-// arrives while the first write is still open sees that write instead of a duplicate-key error.
-// The session was already validated by the middleware, so no token is re-checked here.
-func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (string, error) {
-	var owner string
-	err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&owner)
+func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {
+	var ownerIntID int64
+	err := tx.QueryRow(ctx, "SELECT int_id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&ownerIntID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", Unauthorized
+		return 0, Unauthorized
 	}
-	return owner, err
+	return ownerIntID, err
 }

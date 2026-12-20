@@ -15,7 +15,6 @@ const (
 	FeedbackExists  Fault = "FEEDBACK_EXISTS"
 )
 
-// SessionFeedback is the optional, write-once answer to "How did that session feel?".
 type SessionFeedback struct {
 	Session     uuid.UUID `json:"sessionId"`
 	Mood        string    `json:"mood"`
@@ -26,12 +25,10 @@ func validMood(mood string) bool {
 	return mood == "neutral" || mood == "good" || mood == "great"
 }
 
-// SubmitFeedback stores the first answer for a session. Repeating the same mood returns the
-// stored answer (inserted=false); a different mood after one is stored is FeedbackExists.
 func (s *Service) SubmitFeedback(ctx context.Context, userID, session, mood string, submitted time.Time) (SessionFeedback, bool, error) {
 	var result SessionFeedback
-	id, err := uuid.Parse(session)
-	if err != nil || id == uuid.Nil || !validMood(mood) || submitted.IsZero() {
+	clientID, err := uuid.Parse(session)
+	if err != nil || clientID == uuid.Nil || !validMood(mood) || submitted.IsZero() {
 		return result, false, InvalidFeedback
 	}
 	submitted = submitted.UTC().Truncate(time.Microsecond)
@@ -40,47 +37,43 @@ func (s *Service) SubmitFeedback(ctx context.Context, userID, session, mood stri
 		return result, false, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockOwner(ctx, tx, userID)
+	ownerIntID, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return result, false, err
 	}
-	result, inserted, err := applyFeedback(ctx, tx, owner, id, mood, submitted)
+	result, inserted, err := applyFeedback(ctx, tx, ownerIntID, clientID, mood, submitted)
 	if err != nil {
 		return result, inserted, err
 	}
 	return result, inserted, tx.Commit(ctx)
 }
 
-// applyFeedback stores one validated answer within an open transaction or savepoint, under a held
-// owner lock. It is shared by the single-session endpoint and the bulk /v1/sync endpoint, and does
-// not begin or commit the transaction itself. A mood co-submitted with its session in /v1/sync
-// finds the session row already present, because sessions are applied before feedback.
-func applyFeedback(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID, mood string, submitted time.Time) (SessionFeedback, bool, error) {
+func applyFeedback(ctx context.Context, tx pgx.Tx, ownerIntID int64, clientID uuid.UUID, mood string, submitted time.Time) (SessionFeedback, bool, error) {
 	var result SessionFeedback
+	var serverID int64
 	var started time.Time
-	err := tx.QueryRow(ctx, "SELECT started_at FROM focus_sessions WHERE owner_id=$1 AND id=$2", owner, id).Scan(&started)
+	err := tx.QueryRow(ctx, "SELECT server_id, started_at FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2",
+		ownerIntID, clientID).Scan(&serverID, &started)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, false, SessionNotFound
 	}
 	if err != nil {
 		return result, false, err
 	}
-	// The answer's time comes from the phone's clock and cannot predate the session.
-	// We do not cap how far ahead it may be: nothing reads submittedAt, and rejecting a
-	// future time only lost answers from phones whose clock was set wrong.
 	if submitted.Before(started) {
 		return result, false, InvalidFeedback
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO focus_session_feedback(owner_id,session_id,mood,submitted_at)
-VALUES ($1,$2,$3,$4) ON CONFLICT (owner_id,session_id) DO NOTHING`, owner, id, mood, submitted)
+	tag, err := tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+		VALUES ($1,$2,$3) ON CONFLICT (session_server_id) DO NOTHING`, serverID, mood, submitted)
 	if err != nil {
 		return result, false, err
 	}
 	if tag.RowsAffected() == 1 {
-		return SessionFeedback{id, mood, submitted}, true, nil
+		return SessionFeedback{clientID, mood, submitted}, true, nil
 	}
-	result.Session = id
-	err = tx.QueryRow(ctx, "SELECT mood, submitted_at FROM focus_session_feedback WHERE owner_id=$1 AND session_id=$2", owner, id).Scan(&result.Mood, &result.SubmittedAt)
+	result.Session = clientID
+	err = tx.QueryRow(ctx, "SELECT mood, submitted_at FROM focus_session_feedback WHERE session_server_id=$1",
+		serverID).Scan(&result.Mood, &result.SubmittedAt)
 	if err != nil {
 		return result, false, err
 	}

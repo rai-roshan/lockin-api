@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -42,7 +41,9 @@ func TestHistoryUpgrade(t *testing.T) {
 	defer db.Close()
 	_, err = db.Exec(ctx, "CREATE TABLE schema_versions(version integer PRIMARY KEY)")
 	must(err)
-	for index, sql := range []string{initial, rotation, focus, earlyFinish} {
+	// Apply migrations 1-9 so all columns exist for the fixture INSERT.
+	// Migrate() will then apply 10-12.
+	for index, sql := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions} {
 		_, err = db.Exec(ctx, sql)
 		must(err)
 		_, err = db.Exec(ctx, "INSERT INTO schema_versions VALUES($1)", index+1)
@@ -50,49 +51,49 @@ func TestHistoryUpgrade(t *testing.T) {
 	}
 	start := time.Now().UTC().Truncate(time.Second)
 	owner, session := uuid.New(), uuid.New()
-	name, duration := "Migrated", int64(60)
-	batch := Batch{Events: []FocusEvent{
-		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: start, Name: &name, Duration: &duration},
-		{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: start.Add(time.Minute)},
-	}}
 	_, err = db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner)
 	must(err)
-	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds)
-        VALUES($1,$2,$3,$4,$5,$6)`, owner, session, name, start, batch.Events[1].Timestamp, duration)
+	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256('fixture'::bytea))`,
+		owner, session, "Migrated", start, start.Add(time.Minute), 60, "end", uuid.New(), uuid.New())
 	must(err)
-	for _, event := range batch.Events {
-		data, err := json.Marshal(event)
-		must(err)
-		_, err = db.Exec(ctx, `INSERT INTO session_events(owner_id,id,session_id,sequence,payload)
-            VALUES($1,$2,$3,$4,$5)`, owner, event.ID, session, event.Sequence, data)
-		must(err)
-	}
 
 	must(Migrate(ctx, db))
 	must(Migrate(ctx, db))
-	// Migration 011 drops session_events; backfilled metadata on focus_sessions survives.
+
 	service := New(db, nil, NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
-	receipt, err := service.SyncFocus(ctx, owner.String(), session.String(), batch)
+
+	// After migration 012, the old session survives with owner_int_id backfilled and client_id = old UUID.
+	// Idempotent replay via Sync returns the existing server_id.
+	result, err := service.Sync(ctx, owner.String(), SyncRequest{Sessions: []SyncSession{{
+		ClientID: session.String(), Name: "Migrated", StartedAt: start, EndedAt: start.Add(time.Minute),
+		DurationSeconds: 60, CompletionReason: "end",
+	}}})
 	must(err)
-	if receipt.Session != session || len(receipt.Events) != 2 || receipt.Events[0] != batch.Events[0].ID {
-		t.Fatal("backfilled retry did not recover the original acknowledgment")
+	if len(result.Sessions) != 1 || result.Sessions[0].Status != "ok" || result.Sessions[0].ServerID == 0 {
+		t.Fatal("migrated session replay failed")
 	}
-	reused := batch
-	reused.Events = append([]FocusEvent(nil), batch.Events...)
-	reused.Events[0].Timestamp = start.Add(time.Hour)
-	reused.Events[1].Timestamp = reused.Events[0].Timestamp.Add(time.Minute)
-	if _, err = service.SyncFocus(ctx, owner.String(), uuid.NewString(), reused); err != SessionConflict {
-		t.Fatalf("backfilled event reuse: %v", err)
+	migratedServerID := result.Sessions[0].ServerID
+
+	// A new overlapping session is rejected.
+	overlapResult, err := service.Sync(ctx, owner.String(), SyncRequest{Sessions: []SyncSession{{
+		ClientID: uuid.NewString(), Name: "Overlap", StartedAt: start.Add(time.Second), EndedAt: start.Add(time.Second + time.Minute),
+		DurationSeconds: 60, CompletionReason: "end",
+	}}})
+	must(err)
+	if overlapResult.Sessions[0].Status != string(SessionConflict) {
+		t.Fatalf("expected conflict, got %s", overlapResult.Sessions[0].Status)
 	}
-	// Fixture rows share a start timestamp to exercise the UUID pagination tie-break.
-	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
-        SELECT $1,gen_random_uuid(),'Immediate',$2,$2,60,'finish_early',gen_random_uuid(),gen_random_uuid(),sha256('fixture'::bytea) FROM generate_series(1,100)`, owner, start)
+
+	// Insert fixture rows using the new column names for pagination test.
+	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason)
+		SELECT (SELECT int_id FROM users WHERE id=$1),gen_random_uuid(),'Immediate',$2,$2,60,'finish_early' FROM generate_series(1,100)`, owner, start)
 	must(err)
 	another := uuid.New()
 	_, err = db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", another)
 	must(err)
-	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
-        VALUES($1,gen_random_uuid(),'Other account',$2,$2,60,'finish_early',gen_random_uuid(),gen_random_uuid(),sha256('fixture2'::bytea))`, another, start)
+	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason)
+		VALUES((SELECT int_id FROM users WHERE id=$1),gen_random_uuid(),'Other account',$2,$2,60,'finish_early')`, another, start)
 	must(err)
 	from, to := start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339)
 	page, err := service.FocusHistory(ctx, owner.String(), from, to, "")
@@ -110,7 +111,7 @@ func TestHistoryUpgrade(t *testing.T) {
 		if item.Name == "Other account" {
 			t.Fatal("history leaked across accounts")
 		}
-		if item.ID == session {
+		if item.ServerID == migratedServerID {
 			found = true
 		}
 	}
