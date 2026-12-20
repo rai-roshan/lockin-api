@@ -54,12 +54,10 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 	}
 	rows, err := s.db.Query(ctx, `
         SELECT f.id,f.name,f.started_at,f.ended_at,f.duration_seconds,
-               COALESCE(f.completion_reason,e.payload->>'action'), f.category_id, fb.mood
+               f.completion_reason, f.category_id, fb.mood
         FROM focus_sessions f
-        LEFT JOIN session_events e ON f.completion_reason IS NULL AND e.owner_id=f.owner_id
-            AND e.session_id=f.id AND e.sequence=2
         LEFT JOIN focus_session_feedback fb ON fb.owner_id=f.owner_id AND fb.session_id=f.id
-        WHERE f.owner_id=$1 AND f.started_at<$3 AND
+        WHERE f.owner_id=$1 AND f.started_at<$3 AND f.started_at>($2::timestamptz - interval '24 hours') AND
             (f.ended_at>$2 OR (f.ended_at=f.started_at AND f.started_at>=$2))
             AND ($4::timestamptz IS NULL OR (f.started_at,f.id)<($4,$5))
         ORDER BY f.started_at DESC,f.id DESC LIMIT $6`, userID, lower, upper, position, after.ID, pageSize+1)

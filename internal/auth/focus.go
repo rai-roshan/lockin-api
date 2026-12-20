@@ -51,7 +51,7 @@ func (b Batch) valid() bool {
 		return false
 	}
 	seconds := *a.Duration
-	if seconds <= 0 || seconds > 2147483640 || seconds%60 != 0 {
+	if seconds <= 0 || seconds > 86400 || seconds%60 != 0 {
 		return false
 	}
 	if a.Timestamp.IsZero() || a.Timestamp.Nanosecond()%1000 != 0 || z.Timestamp.Nanosecond()%1000 != 0 {
@@ -108,11 +108,10 @@ func applyFocus(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID, batc
 	var matches, collision bool
 	err = tx.QueryRow(ctx, `SELECT
  COALESCE((SELECT event_fingerprint = sha256(convert_to('v1:' || jsonb_build_array($3::jsonb,$4::jsonb)::text,'UTF8'))
-     FROM focus_sessions WHERE owner_id=$1 AND id=$2),
-     (SELECT count(*)=2 FROM session_events WHERE owner_id=$1 AND session_id=$2 AND payload IN ($3::jsonb,$4::jsonb))),
- EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5::timestamptz<$6::timestamptz AND started_at<ended_at AND started_at<$6 AND ended_at>$5))) OR
- EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (start_event_id IN ($7,$8) OR end_event_id IN ($7,$8))) OR
- EXISTS(SELECT FROM session_events WHERE owner_id=$1 AND id IN ($7,$8))`, owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
+     FROM focus_sessions WHERE owner_id=$1 AND id=$2), false),
+ EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (id=$2 OR ($5::timestamptz<$6::timestamptz AND started_at<ended_at AND started_at<$6 AND ended_at>$5 AND started_at>$5::timestamptz - interval '24 hours'))) OR
+ EXISTS(SELECT FROM focus_sessions WHERE owner_id=$1 AND (start_event_id IN ($7,$8) OR end_event_id IN ($7,$8)))`,
+		owner, id, pa, pz, a.Timestamp, z.Timestamp, a.ID, z.ID).Scan(&matches, &collision)
 	if err != nil {
 		return receipt, err
 	}
@@ -132,10 +131,6 @@ func applyFocus(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID, batc
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint,category_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,sha256(convert_to('v1:' || jsonb_build_array($10::jsonb,$11::jsonb)::text,'UTF8')),$12)`, owner, id, *a.Name, a.Timestamp, z.Timestamp, *a.Duration, z.Action, a.ID, z.ID, pa, pz, a.CategoryID)
-		if err != nil {
-			return receipt, err
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO session_events(owner_id,id,session_id,sequence,payload) VALUES ($1,$2,$3,1,$4),($1,$5,$3,2,$6)", owner, a.ID, id, pa, z.ID, pz)
 		if err != nil {
 			return receipt, err
 		}

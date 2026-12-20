@@ -96,7 +96,7 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	defer tx.Rollback(ctx)
 	// The identity upsert serialises concurrent onboarding: its unique (issuer,subject) resolves
 	// racing first sign-ins to one account. The deferred user FK is checked at commit.
-	candidate := uuid.NewString()
+	candidate := uuid.Must(uuid.NewV7()).String()
 	err = tx.QueryRow(ctx, `INSERT INTO auth_identities(issuer,subject,user_id)
  VALUES('https://accounts.google.com',$1,$2) ON CONFLICT(issuer,subject)
  DO UPDATE SET subject=excluded.subject RETURNING user_id`, token.Subject, candidate).Scan(&out.User.ID)
