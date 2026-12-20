@@ -53,7 +53,6 @@ func categoryName(name string) (string, error) {
 	return name, nil
 }
 
-// DefaultCategoryColor is the palette key used when a category is created without one.
 const DefaultCategoryColor = "blue"
 
 var categoryColors = map[string]bool{
@@ -73,7 +72,7 @@ func categoryColor(color string) (string, error) {
 
 func (s *Service) ListFocusCategories(ctx context.Context, userID string, includeArchived bool) ([]FocusCategory, error) {
 	rows, err := s.db.Query(ctx, "SELECT "+categoryColumns+`
-		FROM focus_categories WHERE owner_id=$1 AND ($2 OR archived_at IS NULL)
+		FROM focus_categories WHERE owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND ($2 OR archived_at IS NULL)
 		ORDER BY lower(name),id`, userID, includeArchived)
 	if err != nil {
 		return nil, err
@@ -103,11 +102,11 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uui
 		return FocusCategory{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockOwner(ctx, tx, userID)
+	ownerIntID, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return FocusCategory{}, false, err
 	}
-	c, err := readCategory(tx.QueryRow(ctx, "SELECT "+categoryColumns+" FROM focus_categories WHERE owner_id=$1 AND id=$2", owner, id))
+	c, err := readCategory(tx.QueryRow(ctx, "SELECT "+categoryColumns+" FROM focus_categories WHERE owner_int_id=$1 AND id=$2", ownerIntID, id))
 	if err == nil {
 		if c.Name != name || c.Color != color {
 			return FocusCategory{}, false, CategoryConflict
@@ -117,15 +116,13 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uui
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return FocusCategory{}, false, err
 	}
-	c, err = readCategory(tx.QueryRow(ctx, "INSERT INTO focus_categories(owner_id,id,name,color) VALUES($1,$2,$3,$4) RETURNING "+categoryColumns, owner, id, name, color))
+	c, err = readCategory(tx.QueryRow(ctx, "INSERT INTO focus_categories(owner_int_id,id,name,color) VALUES($1,$2,$3,$4) RETURNING "+categoryColumns, ownerIntID, id, name, color))
 	if err != nil {
 		return FocusCategory{}, false, categoryWriteError(err)
 	}
 	return c, true, tx.Commit(ctx)
 }
 
-// UpdateFocusCategory renames and/or recolours a category, or archives it.
-// Archiving cannot be combined with other changes.
 func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uuid.UUID, name, color *string, archive bool) (FocusCategory, error) {
 	edits := name != nil || color != nil
 	if id == uuid.Nil || edits == archive {
@@ -148,7 +145,7 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uui
 		return FocusCategory{}, err
 	}
 	defer tx.Rollback(ctx)
-	owner, err := lockOwner(ctx, tx, userID)
+	ownerIntID, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return FocusCategory{}, err
 	}
@@ -158,7 +155,7 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uui
 		    updated_at=CASE WHEN ($4 AND archived_at IS NULL) OR ($3 IS NOT NULL AND name<>$3)
 		                         OR ($5 IS NOT NULL AND color<>$5)
 		                    THEN clock_timestamp() ELSE updated_at END
-		WHERE owner_id=$1 AND id=$2 RETURNING `+categoryColumns, owner, id, name, archive, color))
+		WHERE owner_int_id=$1 AND id=$2 RETURNING `+categoryColumns, ownerIntID, id, name, archive, color))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, CategoryNotFound
 	}

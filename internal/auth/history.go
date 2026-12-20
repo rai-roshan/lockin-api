@@ -10,7 +10,8 @@ import (
 )
 
 type FocusSummary struct {
-	ID         uuid.UUID  `json:"id"`
+	ServerID   int64      `json:"serverId"`
+	ClientID   uuid.UUID  `json:"clientId"`
 	Name       string     `json:"name"`
 	Start      time.Time  `json:"startedAt"`
 	End        time.Time  `json:"endedAt"`
@@ -26,10 +27,10 @@ type FocusPage struct {
 }
 
 type focusCursor struct {
-	Start time.Time
-	ID    uuid.UUID
-	From  time.Time
-	To    time.Time
+	Start    time.Time
+	ServerID int64
+	From     time.Time
+	To       time.Time
 }
 
 func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor string) (FocusPage, error) {
@@ -42,25 +43,27 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 	var after focusCursor
 	if cursor != "" {
 		data, err := base64.RawURLEncoding.DecodeString(cursor)
-		if err != nil || json.Unmarshal(data, &after) != nil || after.ID == uuid.Nil ||
+		if err != nil || json.Unmarshal(data, &after) != nil || after.ServerID == 0 ||
 			!lower.Equal(after.From) || !upper.Equal(after.To) || !after.Start.Before(upper) {
 			return page, Invalid
 		}
 	}
 	const pageSize = 100
 	var position *time.Time
-	if after.ID != uuid.Nil {
+	var afterServerID *int64
+	if after.ServerID != 0 {
 		position = &after.Start
+		afterServerID = &after.ServerID
 	}
 	rows, err := s.db.Query(ctx, `
-        SELECT f.id,f.name,f.started_at,f.ended_at,f.duration_seconds,
+        SELECT f.server_id,f.client_id,f.name,f.started_at,f.ended_at,f.duration_seconds,
                f.completion_reason, f.category_id, fb.mood
         FROM focus_sessions f
-        LEFT JOIN focus_session_feedback fb ON fb.owner_id=f.owner_id AND fb.session_id=f.id
-        WHERE f.owner_id=$1 AND f.started_at<$3 AND f.started_at>($2::timestamptz - interval '24 hours') AND
+        LEFT JOIN focus_session_feedback fb ON fb.session_server_id=f.server_id
+        WHERE f.owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND f.started_at<$3 AND f.started_at>($2::timestamptz - interval '24 hours') AND
             (f.ended_at>$2 OR (f.ended_at=f.started_at AND f.started_at>=$2))
-            AND ($4::timestamptz IS NULL OR (f.started_at,f.id)<($4,$5))
-        ORDER BY f.started_at DESC,f.id DESC LIMIT $6`, userID, lower, upper, position, after.ID, pageSize+1)
+            AND ($4::timestamptz IS NULL OR (f.started_at,f.server_id)<($4,$5))
+        ORDER BY f.started_at DESC,f.server_id DESC LIMIT $6`, userID, lower, upper, position, afterServerID, pageSize+1)
 	if err != nil {
 		return page, err
 	}
@@ -68,7 +71,7 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 	page.Sessions = make([]FocusSummary, 0)
 	for rows.Next() {
 		var item FocusSummary
-		if err = rows.Scan(&item.ID, &item.Name, &item.Start, &item.End, &item.Duration, &item.Reason, &item.CategoryID, &item.Mood); err != nil {
+		if err = rows.Scan(&item.ServerID, &item.ClientID, &item.Name, &item.Start, &item.End, &item.Duration, &item.Reason, &item.CategoryID, &item.Mood); err != nil {
 			return page, err
 		}
 		item.Start = item.Start.UTC()
@@ -81,7 +84,7 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 	if len(page.Sessions) > pageSize {
 		page.Sessions = page.Sessions[:pageSize]
 		last := page.Sessions[pageSize-1]
-		data, err := json.Marshal(focusCursor{last.Start, last.ID, lower, upper})
+		data, err := json.Marshal(focusCursor{last.Start, last.ServerID, lower, upper})
 		if err != nil {
 			return page, err
 		}

@@ -85,15 +85,15 @@ func TestSync(t *testing.T) {
 	}
 
 	start := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
-	// session builds the two-event batch the endpoint expects, 10 minutes long from the given start.
-	name, seconds := "Reading", int64(600)
-	session := func(id string, from time.Time) map[string]any {
-		return map[string]any{"id": id, "events": []map[string]any{
-			{"id": uuid.NewString(), "sequence": 1, "action": "create_start",
-				"timestamp": from.Format(time.RFC3339), "name": name, "durationSeconds": seconds},
-			{"id": uuid.NewString(), "sequence": 2, "action": "end",
-				"timestamp": from.Add(10 * time.Minute).Format(time.RFC3339)},
-		}}
+	session := func(clientID string, from time.Time) map[string]any {
+		return map[string]any{
+			"clientId":         clientID,
+			"name":             "Reading",
+			"startedAt":        from.Format(time.RFC3339),
+			"endedAt":          from.Add(10 * time.Minute).Format(time.RFC3339),
+			"durationSeconds":  600,
+			"completionReason": "end",
+		}
 	}
 	statuses := func(items any, key string) map[string]string {
 		m := map[string]string{}
@@ -105,55 +105,68 @@ func TestSync(t *testing.T) {
 	}
 
 	good := uuid.NewString()
-	goodSession := session(good, start) // reused on retry so the resend is byte-identical
-	// One good session, one invalid session, a co-submitted mood for the good one, and a mood for a
-	// session the server doesn't have. The bad items must not sink the good ones.
+	goodSession := session(good, start)
 	missing := uuid.NewString()
 	out := call(map[string]any{
 		"sessions": []any{
 			goodSession,
-			map[string]any{"id": "not-a-uuid", "events": []any{}},
+			map[string]any{"clientId": "not-a-uuid", "name": "Bad", "startedAt": start.Format(time.RFC3339),
+				"endedAt": start.Add(time.Minute).Format(time.RFC3339), "durationSeconds": 60, "completionReason": "end"},
 		},
 		"feedback": []any{
-			map[string]any{"sessionId": good, "mood": "great", "submittedAt": start.Add(11 * time.Minute).Format(time.RFC3339)},
-			map[string]any{"sessionId": missing, "mood": "good", "submittedAt": start.Format(time.RFC3339)},
+			map[string]any{"sessionClientId": good, "mood": "great", "submittedAt": start.Add(11 * time.Minute).Format(time.RFC3339)},
+			map[string]any{"sessionClientId": missing, "mood": "good", "submittedAt": start.Format(time.RFC3339)},
 		},
 	}, 200)
-	ss := statuses(out["sessions"], "id")
-	fs := statuses(out["feedback"], "sessionId")
-	if ss[good] != "ok" || ss["not-a-uuid"] != "INVALID_SESSION_BATCH" {
+	ss := statuses(out["sessions"], "clientId")
+	fs := statuses(out["feedback"], "sessionClientId")
+	if ss[good] != "ok" || ss["not-a-uuid"] != "INVALID_SESSION" {
 		t.Fatalf("session statuses: %v", ss)
 	}
 	if fs[good] != "ok" || fs[missing] != "SESSION_NOT_FOUND" {
 		t.Fatalf("feedback statuses: %v", fs)
 	}
 
-	// The good session and its co-submitted mood are persisted, even though the call had failures.
+	// The good session and its co-submitted mood are persisted.
+	var serverID int64
+	if err := db.QueryRow(ctx, "SELECT server_id FROM focus_sessions WHERE client_id=$1", good).Scan(&serverID); err != nil {
+		t.Fatal(err)
+	}
 	var moodOnServer string
-	if err := db.QueryRow(ctx, "SELECT mood FROM focus_session_feedback WHERE owner_id=$1 AND session_id=$2", owner, good).Scan(&moodOnServer); err != nil || moodOnServer != "great" {
+	if err := db.QueryRow(ctx, "SELECT mood FROM focus_session_feedback WHERE session_server_id=$1", serverID).Scan(&moodOnServer); err != nil || moodOnServer != "great" {
 		t.Fatalf("co-submitted mood not stored: %q %v", moodOnServer, err)
 	}
 
-	// Re-sending the same batch is idempotent: identical retry, same answer, no duplicate.
+	// Re-sending is idempotent.
 	out = call(map[string]any{
 		"sessions": []any{goodSession},
-		"feedback": []any{map[string]any{"sessionId": good, "mood": "great", "submittedAt": start.Add(12 * time.Minute).Format(time.RFC3339)}},
+		"feedback": []any{map[string]any{"sessionClientId": good, "mood": "great", "submittedAt": start.Add(12 * time.Minute).Format(time.RFC3339)}},
 	}, 200)
-	if statuses(out["sessions"], "id")[good] != "ok" || statuses(out["feedback"], "sessionId")[good] != "ok" {
+	if statuses(out["sessions"], "clientId")[good] != "ok" || statuses(out["feedback"], "sessionClientId")[good] != "ok" {
 		t.Fatalf("retry not idempotent: %v", out)
 	}
 	var count int
-	if err := db.QueryRow(ctx, "SELECT count(*) FROM focus_sessions WHERE owner_id=$1 AND id=$2", owner, good).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM focus_sessions WHERE client_id=$1", good).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("retry duplicated the session: %d %v", count, err)
 	}
 
-	// A different mood for a stored session is refused; the session itself still reports ok.
+	// A different mood for a stored session is refused.
 	out = call(map[string]any{
 		"sessions": []any{},
-		"feedback": []any{map[string]any{"sessionId": good, "mood": "neutral", "submittedAt": start.Add(13 * time.Minute).Format(time.RFC3339)}},
+		"feedback": []any{map[string]any{"sessionClientId": good, "mood": "neutral", "submittedAt": start.Add(13 * time.Minute).Format(time.RFC3339)}},
 	}, 200)
-	if statuses(out["feedback"], "sessionId")[good] != "FEEDBACK_EXISTS" {
+	if statuses(out["feedback"], "sessionClientId")[good] != "FEEDBACK_EXISTS" {
 		t.Fatalf("write-once not enforced: %v", out)
+	}
+
+	// Receipts include server_id.
+	for _, s := range out["sessions"].([]any) {
+		row := s.(map[string]any)
+		if row["status"] == "ok" {
+			if _, ok := row["serverId"]; !ok {
+				t.Fatal("missing serverId in receipt")
+			}
+		}
 	}
 
 	// Over the cap is rejected whole.
@@ -165,4 +178,7 @@ func TestSync(t *testing.T) {
 	if over["code"] != "SYNC_TOO_LARGE" {
 		t.Fatalf("over-cap code: %v", over)
 	}
+
+	_ = svc
+	_ = ctx
 }

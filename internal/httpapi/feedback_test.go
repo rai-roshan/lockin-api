@@ -61,16 +61,17 @@ func TestSessionFeedback(t *testing.T) {
 	_, other := user()
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	session := uuid.NewString()
-	name, seconds := "Reading", int64(600)
-	batch := auth.Batch{Events: []auth.FocusEvent{
-		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: start, Name: &name, Duration: &seconds},
-		{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: start.Add(10 * time.Minute)},
-	}}
-	if _, err = svc.SyncFocus(ctx, ownerID.String(), session, batch); err != nil {
+	result, err := svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+		ClientID: session, Name: "Reading", StartedAt: start, EndedAt: start.Add(10 * time.Minute),
+		DurationSeconds: 600, CompletionReason: "end",
+	}}})
+	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Sessions[0].Status != "ok" {
+		t.Fatal("session sync failed")
+	}
 	handler := httpapi.New(svc)
-	// call sends a request and checks the status, the error code and the response against the OpenAPI contract.
 	call := func(method, path, bearer string, body any, status int, code string) map[string]any {
 		t.Helper()
 		var payload []byte
@@ -122,7 +123,6 @@ func TestSessionFeedback(t *testing.T) {
 	if saved["mood"] != "great" || saved["sessionId"] != session {
 		t.Fatalf("unexpected saved feedback: %v", saved)
 	}
-	// Retries return the stored answer; a different mood is refused because feedback is write-once.
 	retry := call("POST", path, token, map[string]any{"mood": "great", "submittedAt": answered.Add(time.Second).Format(time.RFC3339)}, 200, "")
 	if retry["submittedAt"] != saved["submittedAt"] {
 		t.Fatalf("retry changed the stored answer: %v vs %v", retry, saved)
@@ -131,11 +131,11 @@ func TestSessionFeedback(t *testing.T) {
 
 	// History carries the mood only for sessions that have one.
 	plain := uuid.NewString()
-	batch2 := auth.Batch{Events: []auth.FocusEvent{
-		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: start.Add(20 * time.Minute), Name: &name, Duration: &seconds},
-		{ID: uuid.New(), Sequence: 2, Action: "finish_early", Timestamp: start.Add(25 * time.Minute)},
-	}}
-	if _, err = svc.SyncFocus(ctx, ownerID.String(), plain, batch2); err != nil {
+	_, err = svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+		ClientID: plain, Name: "Reading", StartedAt: start.Add(20 * time.Minute), EndedAt: start.Add(25 * time.Minute),
+		DurationSeconds: 600, CompletionReason: "finish_early",
+	}}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	query := url.Values{"from": {start.Add(-time.Minute).Format(time.RFC3339)}, "to": {start.Add(time.Hour).Format(time.RFC3339)}}
@@ -147,20 +147,20 @@ func TestSessionFeedback(t *testing.T) {
 		if !has {
 			mood = nil
 		}
-		moods[item["id"].(string)] = mood
+		moods[item["clientId"].(string)] = mood
 	}
 	if moods[session] != "great" || moods[plain] != nil || len(moods) != 2 {
 		t.Fatalf("unexpected history moods: %v", moods)
 	}
 
-	// A phone clock that runs ahead no longer loses the answer: the time is stored as the phone sent it.
+	// A phone clock that runs ahead no longer loses the answer.
 	ahead := uuid.NewString()
 	aheadStart := start.Add(-30 * time.Minute)
-	aheadBatch := auth.Batch{Events: []auth.FocusEvent{
-		{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: aheadStart, Name: &name, Duration: &seconds},
-		{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: aheadStart.Add(10 * time.Minute)},
-	}}
-	if _, err = svc.SyncFocus(ctx, ownerID.String(), ahead, aheadBatch); err != nil {
+	_, err = svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+		ClientID: ahead, Name: "Reading", StartedAt: aheadStart, EndedAt: aheadStart.Add(10 * time.Minute),
+		DurationSeconds: 600, CompletionReason: "end",
+	}}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	future := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second)
@@ -170,12 +170,17 @@ func TestSessionFeedback(t *testing.T) {
 		t.Fatalf("future-time answer not stored as sent: got %v want %v (%v)", savedAhead["submittedAt"], future, perr)
 	}
 
-	// Feedback goes with its session.
-	if _, err = db.Exec(ctx, "DELETE FROM focus_sessions WHERE id=$1", session); err != nil {
+	// Feedback goes with its session (cascade delete).
+	var serverID int64
+	err = db.QueryRow(ctx, `SELECT server_id FROM focus_sessions WHERE client_id=$1`, session).Scan(&serverID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, "DELETE FROM focus_sessions WHERE server_id=$1", serverID); err != nil {
 		t.Fatal(err)
 	}
 	var left int
-	if err = db.QueryRow(ctx, "SELECT count(*) FROM focus_session_feedback WHERE session_id=$1", session).Scan(&left); err != nil || left != 0 {
+	if err = db.QueryRow(ctx, "SELECT count(*) FROM focus_session_feedback WHERE session_server_id=$1", serverID).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("feedback not removed with its session: %d %v", left, err)
 	}
 }

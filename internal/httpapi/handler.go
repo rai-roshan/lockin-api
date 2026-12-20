@@ -37,7 +37,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 				switch f {
 				case auth.Invalid:
 					status = 400
-				case auth.InvalidBatch, auth.InvalidCategory, auth.InvalidFeedback:
+				case auth.InvalidSession, auth.InvalidCategory, auth.InvalidFeedback:
 					status = 422
 				case auth.CategoryNotFound, auth.SessionNotFound:
 					status = http.StatusNotFound
@@ -81,8 +81,6 @@ func bearer(r *http.Request) (string, bool) {
 	return token, true
 }
 
-// authed validates the session token, hands the handler the authenticated user ID, and surfaces a
-// renewed token in response headers when the session is near expiry.
 func authed(s *auth.Service, fn func(*http.Request, string) (any, error)) endpoint {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
 		token, ok := bearer(r)
@@ -122,13 +120,6 @@ func New(s *auth.Service) http.Handler {
 	}))
 	m.HandleFunc("GET /v1/me", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
 		return s.Me(r.Context(), userID)
-	})))
-	m.HandleFunc("POST /v1/focus-sessions/{sessionId}/events", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
-		var batch auth.Batch
-		if decode(r, &batch) != nil {
-			return nil, auth.InvalidBatch
-		}
-		return s.SyncFocus(r.Context(), userID, r.PathValue("sessionId"), batch)
 	})))
 	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
 		q := r.URL.Query()
