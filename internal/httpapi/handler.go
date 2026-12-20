@@ -19,7 +19,7 @@ type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
 func wrap(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := uuid.NewString()
+		id := uuid.Must(uuid.NewV7()).String()
 		w.Header().Set("X-Request-Id", id)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")

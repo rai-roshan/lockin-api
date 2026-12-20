@@ -87,14 +87,14 @@ func TestHistoryUpgrade(t *testing.T) {
 		t.Fatalf("backfilled event reuse: %v", err)
 	}
 	// Fixture rows share a start timestamp to exercise the UUID pagination tie-break.
-	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason)
-        SELECT $1,gen_random_uuid(),'Immediate',$2,$2,60,'finish_early' FROM generate_series(1,100)`, owner, start)
+	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
+        SELECT $1,gen_random_uuid(),'Immediate',$2,$2,60,'finish_early',gen_random_uuid(),gen_random_uuid(),sha256('fixture'::bytea) FROM generate_series(1,100)`, owner, start)
 	must(err)
 	another := uuid.New()
 	_, err = db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", another)
 	must(err)
-	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason)
-        VALUES($1,gen_random_uuid(),'Other account',$2,$2,60,'finish_early')`, another, start)
+	_, err = db.Exec(ctx, `INSERT INTO focus_sessions(owner_id,id,name,started_at,ended_at,duration_seconds,completion_reason,start_event_id,end_event_id,event_fingerprint)
+        VALUES($1,gen_random_uuid(),'Other account',$2,$2,60,'finish_early',gen_random_uuid(),gen_random_uuid(),sha256('fixture2'::bytea))`, another, start)
 	must(err)
 	from, to := start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339)
 	page, err := service.FocusHistory(ctx, owner.String(), from, to, "")

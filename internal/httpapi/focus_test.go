@@ -93,6 +93,28 @@ func TestFocusTransactions(t *testing.T) {
 	check(earlyID, early, nil)
 	check(uuid.NewString(), create(early.Events[0].Timestamp.Add(10*time.Second)), auth.SessionConflict)
 	check(uuid.NewString(), create(early.Events[1].Timestamp), nil)
+	// Duration over 24h is rejected.
+	over24h := func() auth.Batch {
+		name := "Focus"
+		seconds := int64(86460) // 24h + 1 min
+		s := start.Add(10 * time.Minute)
+		return auth.Batch{Events: []auth.FocusEvent{
+			{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: s, Name: &name, Duration: &seconds},
+			{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: s.Add(time.Duration(seconds) * time.Second)},
+		}}
+	}
+	check(uuid.NewString(), over24h(), auth.InvalidBatch)
+	// Exactly 24h is accepted.
+	exact24h := func() auth.Batch {
+		name := "Focus"
+		seconds := int64(86400)
+		s := start.Add(20 * time.Minute)
+		return auth.Batch{Events: []auth.FocusEvent{
+			{ID: uuid.New(), Sequence: 1, Action: "create_start", Timestamp: s, Name: &name, Duration: &seconds},
+			{ID: uuid.New(), Sequence: 2, Action: "end", Timestamp: s.Add(time.Duration(seconds) * time.Second)},
+		}}
+	}
+	check(uuid.NewString(), exact24h(), nil)
 	immediate := create(start.Add(5 * time.Minute))
 	immediate.Events[1].Action = "finish_early"
 	immediate.Events[1].Timestamp = immediate.Events[0].Timestamp
@@ -127,9 +149,9 @@ func TestFocusTransactions(t *testing.T) {
 	if w = read(start, start.Add(time.Minute), token); w.Code != 401 {
 		t.Fatal("revoked session accepted")
 	}
-	var sessions, events int
-	err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM focus_sessions WHERE owner_id=$1),(SELECT count(*) FROM session_events WHERE owner_id=$1)`, owner).Scan(&sessions, &events)
-	if err != nil || sessions != 5 || events != 10 {
-		t.Fatalf("sessions=%d events=%d err=%v", sessions, events, err)
+	var sessionCount int
+	err = db.QueryRow(ctx, `SELECT count(*) FROM focus_sessions WHERE owner_id=$1`, owner).Scan(&sessionCount)
+	if err != nil || sessionCount != 6 {
+		t.Fatalf("sessions=%d err=%v", sessionCount, err)
 	}
 }
