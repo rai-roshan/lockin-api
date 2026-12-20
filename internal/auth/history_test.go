@@ -70,9 +70,7 @@ func TestHistoryUpgrade(t *testing.T) {
 
 	must(Migrate(ctx, db))
 	must(Migrate(ctx, db))
-	// Removing the legacy rows in this isolated schema proves reuse of the backfilled metadata.
-	_, err = db.Exec(ctx, "DELETE FROM session_events WHERE owner_id=$1", owner)
-	must(err)
+	// Migration 011 drops session_events; backfilled metadata on focus_sessions survives.
 	service := New(db, nil, NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
 	receipt, err := service.SyncFocus(ctx, owner.String(), session.String(), batch)
 	must(err)
