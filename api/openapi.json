@@ -2,9 +2,59 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.12.0"
+  "version": "0.13.0"
  },
  "paths": {
+  "/health": {
+   "get": {
+    "operationId": "Health",
+    "description": "Report whether the API can reach its database. No sign-in is needed.",
+    "responses": {
+     "200": {
+      "description": "The database answered",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Health"
+        },
+        "example": {
+         "status": "ok"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Too many requests",
+      "headers": {
+       "Retry-After": {
+        "description": "Seconds to wait before trying again",
+        "schema": {
+         "type": "integer",
+         "minimum": 1
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "The database is unreachable or did not answer within 2 seconds",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/auth/google": {
    "post": {
     "operationId": "SignIn",
@@ -1123,6 +1173,21 @@
  },
  "components": {
   "schemas": {
+   "Health": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok"
+      ]
+     }
+    },
+    "required": [
+     "status"
+    ]
+   },
    "GoogleRequest": {
     "type": "object",
     "required": [

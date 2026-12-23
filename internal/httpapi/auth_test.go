@@ -146,4 +146,11 @@ func TestAuthenticationContract(t *testing.T) {
 	call("GET", "/v1/me", nil, bearer(tokenB), 200)
 	// Logout with no credential is unauthorized.
 	call("POST", "/v1/auth/logout", nil, nil, 401)
+
+	// Health needs no credential and fails once the database is unreachable.
+	call("GET", "/health", nil, nil, 200)
+	db.Close()
+	if call("GET", "/health", nil, nil, 503)["code"] != "SERVICE_UNAVAILABLE" {
+		t.Fatal("expected SERVICE_UNAVAILABLE")
+	}
 }

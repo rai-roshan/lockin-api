@@ -143,6 +143,12 @@ func (s *Service) Authenticate(ctx context.Context, token string) (string, *Rene
 	return session.UserID, renewal, nil
 }
 
+// CheckDatabase reports whether PostgreSQL answers a query.
+func (s *Service) CheckDatabase(ctx context.Context) error {
+	var one int
+	return s.db.QueryRow(ctx, "SELECT 1").Scan(&one)
+}
+
 // Me returns the profile of a user already authenticated by Authenticate.
 func (s *Service) Me(ctx context.Context, userID string) (Profile, error) {
 	var p Profile
