@@ -49,7 +49,7 @@ func TestAuthenticationContract(t *testing.T) {
 	verifier := oidc.NewVerifier(issuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&rsaKey.PublicKey}}, &oidc.Config{ClientID: "test-audience"})
 	// The session lifetime is below the renewal window, so every protected request rotates the token.
 	s := auth.New(db, verifier, auth.NewPostgresSessions(db, time.Hour), 2*time.Hour)
-	srv := httptest.NewServer(httpapi.New(s))
+	srv := httptest.NewServer(httpapi.New(s, httpapi.Limits{}))
 	defer srv.Close()
 
 	var header http.Header

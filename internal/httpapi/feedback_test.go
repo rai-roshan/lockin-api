@@ -71,7 +71,7 @@ func TestSessionFeedback(t *testing.T) {
 	if result.Sessions[0].Status != "ok" {
 		t.Fatal("session sync failed")
 	}
-	handler := httpapi.New(svc)
+	handler := httpapi.New(svc, httpapi.Limits{})
 	call := func(method, path, bearer string, body any, status int, code string) map[string]any {
 		t.Helper()
 		var payload []byte
