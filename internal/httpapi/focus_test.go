@@ -162,7 +162,7 @@ func TestFocusTransactions(t *testing.T) {
 	check(exact24h, "ok")
 
 	// Exercise the HTTP history contract and both window boundaries.
-	handler := httpapi.New(svc)
+	handler := httpapi.New(svc, httpapi.Limits{})
 	read := func(from, to time.Time, bearer string) *httptest.ResponseRecorder {
 		query := url.Values{"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}}
 		r := httptest.NewRequest(http.MethodGet, "/v1/focus-sessions?"+query.Encode(), nil)

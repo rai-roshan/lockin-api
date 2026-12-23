@@ -6,7 +6,10 @@ import (
 	"errors"
 	"io"
 	"lockin-api/internal/auth"
+	"lockin-api/internal/ratelimit"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,7 +35,13 @@ func wrap(fn endpoint) http.HandlerFunc {
 			status := http.StatusServiceUnavailable
 			code := "SERVICE_UNAVAILABLE"
 			var f auth.Fault
-			if errors.As(e, &f) {
+			var limited rateLimited
+			if errors.As(e, &limited) {
+				status = http.StatusTooManyRequests
+				code = limited.Error()
+				seconds := int(math.Ceil(limited.retryAfter.Seconds()))
+				w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			} else if errors.As(e, &f) {
 				code = string(f)
 				switch f {
 				case auth.Invalid:
@@ -81,7 +90,7 @@ func bearer(r *http.Request) (string, bool) {
 	return token, true
 }
 
-func authed(s *auth.Service, fn func(*http.Request, string) (any, error)) endpoint {
+func authed(s *auth.Service, limit ratelimit.Limiter, fn func(*http.Request, string) (any, error)) endpoint {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
 		token, ok := bearer(r)
 		if !ok {
@@ -95,13 +104,20 @@ func authed(s *auth.Service, fn func(*http.Request, string) (any, error)) endpoi
 			w.Header().Set("Lockin-Session-Token", renewal.Token)
 			w.Header().Set("Lockin-Session-Expires-At", renewal.ExpiresAt.UTC().Format(time.RFC3339))
 		}
+		if err := take(r.Context(), limit, userID); err != nil {
+			return nil, err
+		}
 		return fn(r, userID)
 	}
 }
 
-func New(s *auth.Service) http.Handler {
+// New builds the API. Limits are passed in, so where requests are counted is the caller's choice.
+func New(s *auth.Service, limits Limits) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /v1/auth/google", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if e := take(r.Context(), limits.SignIn, clientIP(r)); e != nil {
+			return nil, e
+		}
 		var b struct {
 			Token          string `json:"googleIdToken"`
 			InstallationID string `json:"installationId"`
@@ -118,21 +134,21 @@ func New(s *auth.Service) http.Handler {
 		}
 		return nil, s.Logout(r.Context(), token)
 	}))
-	m.HandleFunc("GET /v1/me", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("GET /v1/me", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
 		return s.Me(r.Context(), userID)
 	})))
-	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
 		q := r.URL.Query()
 		return s.FocusHistory(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
 	})))
-	m.HandleFunc("POST /v1/sync", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("POST /v1/sync", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
 		var req auth.SyncRequest
 		if decode(r, &req) != nil {
 			return nil, auth.Invalid
 		}
 		return s.Sync(r.Context(), userID, req)
 	})))
-	registerCategoryRoutes(m, s)
-	registerFeedbackRoutes(m, s)
-	return m
+	registerCategoryRoutes(m, s, limits.User)
+	registerFeedbackRoutes(m, s, limits.User)
+	return limitByIP(limits.Overall, m)
 }

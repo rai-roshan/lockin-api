@@ -54,7 +54,7 @@ func newCategoryHarness(t *testing.T) categoryHarness {
 		}
 		return owner, token
 	}
-	handler := httpapi.New(svc)
+	handler := httpapi.New(svc, httpapi.Limits{})
 	call := func(method, path, token string, body any) *httptest.ResponseRecorder {
 		var encoded bytes.Buffer
 		if body != nil {

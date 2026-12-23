@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/ratelimit"
 	"log"
 	"net/http"
 	"os"
@@ -15,6 +16,11 @@ import (
 const (
 	sessionLifetime = 90 * 24 * time.Hour
 	renewWindow     = 10 * 24 * time.Hour
+
+	// Requests per minute, which is also the largest burst.
+	overallPerIP    = 300
+	signInPerIP     = 10
+	requestsPerUser = 60
 )
 
 func required(name string) string {
@@ -62,6 +68,12 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	server := http.Server{Addr: addr, Handler: httpapi.New(s), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	// Counts live in this process, so the limits are exact only while Cloud Run runs one instance.
+	limits := httpapi.Limits{
+		Overall: ratelimit.NewMemory(overallPerIP, time.Minute),
+		SignIn:  ratelimit.NewMemory(signInPerIP, time.Minute),
+		User:    ratelimit.NewMemory(requestsPerUser, time.Minute),
+	}
+	server := http.Server{Addr: addr, Handler: httpapi.New(s, limits), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

@@ -69,6 +69,19 @@ cmd/api assembles configuration and trusted dependencies. internal/httpapi trans
 
 Tests use synthetic identity tokens. Configured iOS and backend client IDs must be checked during the iPhone integration milestone.
 
+## Rate limits
+Each limit allows a burst of its full size and refills evenly over a minute. The numbers are constants in `cmd/api/main.go`.
+
+| Limit | Applies to | Counted per | Requests per minute |
+| --- | --- | --- | --- |
+| Sign-in | `POST /v1/auth/google` | client IP | 10 |
+| User | every endpoint that needs a session, except logout | user, across devices | 60 |
+| Overall | every request | client IP | 300 |
+
+A refused request gets 429 `RATE_LIMITED` with `Retry-After` in seconds, and does not count against the limit. The client IP is the last `X-Forwarded-For` entry, which is the one Cloud Run adds. Putting a load balancer in front changes which entry is right, so update `clientIP` in `internal/httpapi/ratelimit.go` with it.
+
+internal/ratelimit owns the counting behind an interface (`Limiter`). The shipped `Memory` limiter counts inside the process, which is exact while the service is capped at one instance. Before raising that cap, add a `Limiter` backed by a shared cache and pass it to `httpapi.New` in `cmd/api/main.go`; no handler changes. If a limiter returns an error, the request is let through and the error is logged.
+
 ## Session history rollout
 
 Deploy the API before the iOS outbox upgrade. Migration 005 backs up retry evidence on each completed session, and the API continues populating the legacy event table for rollback compatibility. The history endpoint accepts a bounded UTC interval and an optional cursor. Each page belongs to the authenticated account. Retire the server event table in a later migration after deployment and rollback verification.

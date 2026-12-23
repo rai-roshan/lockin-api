@@ -5,10 +5,11 @@ import (
 	"time"
 
 	"lockin-api/internal/auth"
+	"lockin-api/internal/ratelimit"
 )
 
-func registerFeedbackRoutes(m *http.ServeMux, s *auth.Service) {
-	m.HandleFunc("POST /v1/focus-sessions/{sessionId}/feedback", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+func registerFeedbackRoutes(m *http.ServeMux, s *auth.Service, limit ratelimit.Limiter) {
+	m.HandleFunc("POST /v1/focus-sessions/{sessionId}/feedback", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
 		var body struct {
 			Mood        string    `json:"mood"`
 			SubmittedAt time.Time `json:"submittedAt"`

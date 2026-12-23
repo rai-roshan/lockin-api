@@ -6,10 +6,11 @@ import (
 	"github.com/google/uuid"
 
 	"lockin-api/internal/auth"
+	"lockin-api/internal/ratelimit"
 )
 
-func registerCategoryRoutes(m *http.ServeMux, s *auth.Service) {
-	m.HandleFunc("GET /v1/focus-categories", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+func registerCategoryRoutes(m *http.ServeMux, s *auth.Service, limit ratelimit.Limiter) {
+	m.HandleFunc("GET /v1/focus-categories", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
 		include := r.URL.Query().Get("includeArchived")
 		if include != "" && include != "false" && include != "true" {
 			return nil, auth.InvalidCategory
@@ -19,7 +20,7 @@ func registerCategoryRoutes(m *http.ServeMux, s *auth.Service) {
 			Categories []auth.FocusCategory `json:"categories"`
 		}{categories}, err
 	})))
-	m.HandleFunc("POST /v1/focus-categories", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("POST /v1/focus-categories", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
 		var body struct {
 			ID    uuid.UUID `json:"id"`
 			Name  string    `json:"name"`
@@ -34,7 +35,7 @@ func registerCategoryRoutes(m *http.ServeMux, s *auth.Service) {
 		}
 		return category, err
 	})))
-	m.HandleFunc("PATCH /v1/focus-categories/{categoryId}", wrap(authed(s, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("PATCH /v1/focus-categories/{categoryId}", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
 		id, err := uuid.Parse(r.PathValue("categoryId"))
 		var body struct {
 			Name     *string `json:"name"`

@@ -54,7 +54,7 @@ func TestSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := httpapi.New(svc)
+	handler := httpapi.New(svc, httpapi.Limits{})
 	call := func(body any, status int) map[string]any {
 		t.Helper()
 		payload, _ := json.Marshal(body)
