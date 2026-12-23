@@ -50,7 +50,8 @@ environment if you want to approve each deploy.
 
 - `deploy.yml` runs after the tests pass on `main` (or by hand). It builds the
   image, pushes it tagged with the commit SHA, deploys it by digest and checks
-  that `/v1/me` answers `401 INVALID_LOGIN`. Migrations run at startup under an
+  that `/health` answers `200` (the database is reachable) and `/v1/me` answers
+  `401 INVALID_LOGIN`. Migrations run at startup under an
   advisory lock.
 - `backup.yml` runs every Monday at 02:00 IST and writes a `pg_dump` of the
   `public` schema to the backup bucket.

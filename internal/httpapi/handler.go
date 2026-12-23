@@ -114,6 +114,15 @@ func authed(s *auth.Service, limit ratelimit.Limiter, fn func(*http.Request, str
 // New builds the API. Limits are passed in, so where requests are counted is the caller's choice.
 func New(s *auth.Service, limits Limits) http.Handler {
 	m := http.NewServeMux()
+	// Not /healthz: Cloud Run reserves some paths ending in z.
+	m.HandleFunc("GET /health", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if e := s.CheckDatabase(ctx); e != nil {
+			return nil, e
+		}
+		return map[string]string{"status": "ok"}, nil
+	}))
 	m.HandleFunc("POST /v1/auth/google", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
 		if e := take(r.Context(), limits.SignIn, clientIP(r)); e != nil {
 			return nil, e

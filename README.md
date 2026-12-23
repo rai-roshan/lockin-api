@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.10.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.13.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 Authentication: Google OpenID Connect establishes identity; the API then issues one opaque session token per device, checks it in PostgreSQL on every request, and deletes it on logout. A session lives 90 days and is replaced by a fresh token through response headers when it is within 10 days of expiry.
 
@@ -65,7 +65,7 @@ The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Termina
 5. Logout runs after sync: upload any queued sessions and check-ins first, then `POST /v1/auth/logout` with the bearer token, which revokes every session for the device. A repeat against an already-revoked session is also 204. Offline, clear local state and resend the logout on reconnect.
 
 ## Backend boundaries
-cmd/api assembles configuration and trusted dependencies. internal/httpapi translates wire requests, errors and correlation IDs, and its `requireSession` middleware authenticates every protected route and surfaces session renewals. internal/auth owns identity verification and the session store. The fixed Google issuer and unique Google subject identify accounts. Session and token lookups use SHA-256 digests; stores never hold a raw token. The session store is an interface (`SessionStore`) with a PostgreSQL implementation, so a cache-backed store can replace it without touching the handlers. Expired sessions are purged daily. Keep credentials and request bodies out of proxy logs.
+cmd/api assembles configuration and trusted dependencies. internal/httpapi translates wire requests, errors and correlation IDs, and its `requireSession` middleware authenticates every protected route and surfaces session renewals. internal/auth owns identity verification and the session store. The fixed Google issuer and unique Google subject identify accounts. Session and token lookups use SHA-256 digests; stores never hold a raw token. The session store is an interface (`SessionStore`) with a PostgreSQL implementation, so a cache-backed store can replace it without touching the handlers. Expired sessions are purged daily. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 8 seconds to finish before it exits. Keep credentials and request bodies out of proxy logs.
 
 Tests use synthetic identity tokens. Configured iOS and backend client IDs must be checked during the iPhone integration milestone.
 

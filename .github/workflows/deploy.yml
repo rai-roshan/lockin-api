@@ -67,12 +67,13 @@ jobs:
           set -eu
           body=$(mktemp)
           for _ in $(seq 1 10); do
+            health=$(curl -s --max-time 20 -o /dev/null -w '%{http_code}' "${{ vars.PUBLIC_ORIGIN }}/health") || health=
             status=$(curl -s --max-time 20 -o "$body" -w '%{http_code}' "${{ vars.PUBLIC_ORIGIN }}/v1/me") || status=
-            if [ "$status" = 401 ] && grep -q '"code":"INVALID_LOGIN"' "$body"; then
+            if [ "$health" = 200 ] && [ "$status" = 401 ] && grep -q '"code":"INVALID_LOGIN"' "$body"; then
               echo "API is up at ${{ vars.PUBLIC_ORIGIN }}"
               exit 0
             fi
             sleep 6
           done
-          echo "Smoke test failed (last status: $status)" >&2
+          echo "Smoke test failed (last /health: $health, last /v1/me: $status)" >&2
           exit 1
