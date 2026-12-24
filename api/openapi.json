@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.13.0"
+  "version": "0.14.0"
  },
  "paths": {
   "/health": {
@@ -370,7 +370,8 @@
               "format": "date-time"
              },
              "durationSeconds": {
-              "type": "integer"
+              "type": "integer",
+              "description": "Planned focus time, without breaks"
              },
              "completionReason": {
               "type": "string",
@@ -387,6 +388,13 @@
              "mood": {
               "$ref": "#/components/schemas/Mood",
               "description": "Present only when the person answered the check-in"
+             },
+             "breaks": {
+              "type": "array",
+              "items": {
+               "$ref": "#/components/schemas/FocusBreak"
+              },
+              "description": "Breaks taken, oldest first. Absent when there were none. Time focused is endedAt minus startedAt minus all breaks."
              }
             }
            }
@@ -1074,18 +1082,25 @@
           "clientId": "0193e2c0-7e1a-7000-8000-000000000001",
           "name": "Reading",
           "startedAt": "2026-12-15T09:00:00Z",
-          "endedAt": "2026-12-15T09:10:00Z",
+          "endedAt": "2026-12-15T09:15:00Z",
           "durationSeconds": 600,
           "completionReason": "end",
           "mood": "great",
-          "moodSubmittedAt": "2026-12-15T09:10:05Z"
+          "moodSubmittedAt": "2026-12-15T09:15:05Z",
+          "breaks": [
+           {
+            "type": "break",
+            "startedAt": "2026-12-15T09:04:00Z",
+            "durationSeconds": 300
+           }
+          ]
          }
         ],
         "feedback": [
          {
           "sessionClientId": "0193e2c0-7e1a-7000-8000-000000000001",
           "mood": "great",
-          "submittedAt": "2026-12-15T09:11:00Z"
+          "submittedAt": "2026-12-15T09:16:00Z"
          }
         ]
        }
@@ -1378,13 +1393,15 @@
      },
      "endedAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "At most 48 hours after startedAt"
      },
      "durationSeconds": {
       "type": "integer",
       "minimum": 60,
       "maximum": 86400,
-      "multipleOf": 60
+      "multipleOf": 60,
+      "description": "Planned focus time, without breaks. With completionReason end, endedAt must equal startedAt plus durationSeconds plus all breaks."
      },
      "completionReason": {
       "type": "string",
@@ -1407,6 +1424,13 @@
       "type": "string",
       "format": "date-time",
       "description": "Required when mood is present. Must not be before startedAt."
+     },
+     "breaks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FocusBreak"
+      },
+      "description": "Breaks taken, oldest first. They must not overlap and must sit between startedAt and endedAt."
      }
     },
     "required": [
@@ -1497,6 +1521,31 @@
     "required": [
      "sessions",
      "feedback"
+    ]
+   },
+   "FocusBreak": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "break"
+      ]
+     },
+     "startedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "durationSeconds": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "type",
+     "startedAt",
+     "durationSeconds"
     ]
    }
   },

@@ -10,15 +10,16 @@ import (
 )
 
 type FocusSummary struct {
-	ServerID   int64      `json:"serverId"`
-	ClientID   uuid.UUID  `json:"clientId"`
-	Name       string     `json:"name"`
-	Start      time.Time  `json:"startedAt"`
-	End        time.Time  `json:"endedAt"`
-	Duration   int        `json:"durationSeconds"`
-	Reason     string     `json:"completionReason"`
-	CategoryID *uuid.UUID `json:"categoryId"`
-	Mood       *string    `json:"mood,omitempty"`
+	ServerID   int64        `json:"serverId"`
+	ClientID   uuid.UUID    `json:"clientId"`
+	Name       string       `json:"name"`
+	Start      time.Time    `json:"startedAt"`
+	End        time.Time    `json:"endedAt"`
+	Duration   int          `json:"durationSeconds"`
+	Reason     string       `json:"completionReason"`
+	CategoryID *uuid.UUID   `json:"categoryId"`
+	Mood       *string      `json:"mood,omitempty"`
+	Breaks     []FocusBreak `json:"breaks,omitempty"`
 }
 
 type FocusPage struct {
@@ -60,10 +61,10 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
                f.completion_reason, f.category_id, fb.mood
         FROM focus_sessions f
         LEFT JOIN focus_session_feedback fb ON fb.session_server_id=f.server_id
-        WHERE f.owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND f.started_at<$3 AND f.started_at>($2::timestamptz - interval '24 hours') AND
+        WHERE f.owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND f.started_at<$3 AND f.started_at>=($2::timestamptz - $7::interval) AND
             (f.ended_at>$2 OR (f.ended_at=f.started_at AND f.started_at>=$2))
             AND ($4::timestamptz IS NULL OR (f.started_at,f.server_id)<($4,$5))
-        ORDER BY f.started_at DESC,f.server_id DESC LIMIT $6`, userID, lower, upper, position, afterServerID, pageSize+1)
+        ORDER BY f.started_at DESC,f.server_id DESC LIMIT $6`, userID, lower, upper, position, afterServerID, pageSize+1, maxSessionSpan)
 	if err != nil {
 		return page, err
 	}
@@ -90,5 +91,5 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
-	return page, nil
+	return page, s.addBreaks(ctx, page.Sessions)
 }

@@ -15,15 +15,16 @@ const InvalidSession Fault = "INVALID_SESSION"
 const SessionConflict Fault = "SESSION_CONFLICT"
 
 type FocusSession struct {
-	ClientID         uuid.UUID  `json:"clientId"`
-	Name             string     `json:"name"`
-	CategoryID       *uuid.UUID `json:"categoryId,omitempty"`
-	StartedAt        time.Time  `json:"startedAt"`
-	EndedAt          time.Time  `json:"endedAt"`
-	DurationSeconds  int64      `json:"durationSeconds"`
-	CompletionReason string     `json:"completionReason"`
-	Mood             *string    `json:"mood,omitempty"`
-	MoodSubmittedAt  *time.Time `json:"moodSubmittedAt,omitempty"`
+	ClientID         uuid.UUID    `json:"clientId"`
+	Name             string       `json:"name"`
+	CategoryID       *uuid.UUID   `json:"categoryId,omitempty"`
+	StartedAt        time.Time    `json:"startedAt"`
+	EndedAt          time.Time    `json:"endedAt"`
+	DurationSeconds  int64        `json:"durationSeconds"`
+	CompletionReason string       `json:"completionReason"`
+	Mood             *string      `json:"mood,omitempty"`
+	MoodSubmittedAt  *time.Time   `json:"moodSubmittedAt,omitempty"`
+	Breaks           []FocusBreak `json:"breaks,omitempty"`
 }
 
 type SessionReceipt struct {
@@ -52,7 +53,15 @@ func (s FocusSession) valid() bool {
 	if s.StartedAt.IsZero() || s.StartedAt.Nanosecond()%1000 != 0 || s.EndedAt.Nanosecond()%1000 != 0 {
 		return false
 	}
-	deadline := s.StartedAt.Add(time.Duration(s.DurationSeconds) * time.Second)
+	if s.EndedAt.Sub(s.StartedAt) > maxSessionSpan {
+		return false
+	}
+	away, ok := breakTime(s.Breaks, s.StartedAt, s.EndedAt)
+	if !ok {
+		return false
+	}
+	// DurationSeconds is the planned focus time, so breaks move the end.
+	deadline := s.StartedAt.Add(time.Duration(s.DurationSeconds)*time.Second + away)
 	switch s.CompletionReason {
 	case "end":
 		if !s.EndedAt.Equal(deadline) {
@@ -98,8 +107,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM focus_sessions
 		WHERE owner_int_id=$1 AND $2::timestamptz<$3::timestamptz
 		AND started_at<ended_at AND started_at<$3 AND ended_at>$2
-		AND started_at>$2::timestamptz - interval '24 hours')`,
-		ownerIntID, session.StartedAt, session.EndedAt).Scan(&collision)
+		AND started_at>=$2::timestamptz - $4::interval)`,
+		ownerIntID, session.StartedAt, session.EndedAt, maxSessionSpan).Scan(&collision)
 	if err != nil {
 		return receipt, err
 	}
@@ -125,6 +134,10 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		ownerIntID, session.ClientID, strings.TrimSpace(session.Name), session.StartedAt, session.EndedAt,
 		session.DurationSeconds, session.CompletionReason, session.CategoryID).Scan(&serverID)
 	if err != nil {
+		return receipt, err
+	}
+
+	if err = saveBreaks(ctx, tx, serverID, session.Breaks); err != nil {
 		return receipt, err
 	}
 

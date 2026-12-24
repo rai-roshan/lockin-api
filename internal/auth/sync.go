@@ -22,15 +22,16 @@ type SyncRequest struct {
 }
 
 type SyncSession struct {
-	ClientID         string     `json:"clientId"`
-	Name             string     `json:"name"`
-	CategoryID       *uuid.UUID `json:"categoryId,omitempty"`
-	StartedAt        time.Time  `json:"startedAt"`
-	EndedAt          time.Time  `json:"endedAt"`
-	DurationSeconds  int64      `json:"durationSeconds"`
-	CompletionReason string     `json:"completionReason"`
-	Mood             *string    `json:"mood,omitempty"`
-	MoodSubmittedAt  *time.Time `json:"moodSubmittedAt,omitempty"`
+	ClientID         string       `json:"clientId"`
+	Name             string       `json:"name"`
+	CategoryID       *uuid.UUID   `json:"categoryId,omitempty"`
+	StartedAt        time.Time    `json:"startedAt"`
+	EndedAt          time.Time    `json:"endedAt"`
+	DurationSeconds  int64        `json:"durationSeconds"`
+	CompletionReason string       `json:"completionReason"`
+	Mood             *string      `json:"mood,omitempty"`
+	MoodSubmittedAt  *time.Time   `json:"moodSubmittedAt,omitempty"`
+	Breaks           []FocusBreak `json:"breaks,omitempty"`
 }
 
 type SyncFeedback struct {
@@ -102,6 +103,7 @@ func applyOneSession(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncSe
 		CompletionReason: in.CompletionReason,
 		Mood:             in.Mood,
 		MoodSubmittedAt:  in.MoodSubmittedAt,
+		Breaks:           in.Breaks,
 	}
 	if err != nil || !session.valid() {
 		return SyncSessionResult{ClientID: in.ClientID, Status: string(InvalidSession)}, nil
