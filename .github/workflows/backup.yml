@@ -22,7 +22,7 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Dump and upload
+      - name: Dump
         run: |
           set -eu
           DB_URL=$(gcloud secrets versions access latest --secret=lockin-database-url)
@@ -32,5 +32,25 @@ jobs:
           docker run --rm -e DB_URL postgres:17 \
             sh -c 'pg_dump --format=custom --schema=public --no-owner --no-privileges "$DB_URL"' > "$file"
           test -s "$file"
-          gcloud storage cp "$file" "gs://${{ vars.BACKUP_BUCKET }}/$file"
+          echo "file=$file" >> "$GITHUB_ENV"
+
+      # Restores into a throwaway database on the runner, so a dump that can't
+      # be restored fails the run instead of being discovered when it's needed.
+      - name: Check that the dump restores
+        run: |
+          set -eu
+          docker run -d --name restore-check -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 > /dev/null
+          timeout 60 sh -c 'until docker exec restore-check pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
+          docker exec -i restore-check pg_restore -U postgres -d postgres \
+            --no-owner --clean --if-exists --single-transaction --exit-on-error < "$file"
+          docker exec restore-check psql -U postgres -v ON_ERROR_STOP=1 -Atc \
+            "SELECT 'Restored schema version ' || max(version) || ', users table has ' || (SELECT count(*) FROM users) || ' rows' FROM schema_versions HAVING count(*) > 0" | grep .
+
+      # The destination is the bucket, not a full object path: with an object
+      # path gcloud first looks the object up, which needs read access that the
+      # backup account deliberately doesn't have.
+      - name: Upload
+        run: |
+          set -eu
+          gcloud storage cp "$file" "gs://${{ vars.BACKUP_BUCKET }}/"
           echo "Uploaded $file ($(wc -c < "$file") bytes)"
