@@ -53,11 +53,24 @@ environment if you want to approve each deploy.
   that `/health` answers `200` (the database is reachable) and `/v1/me` answers
   `401 INVALID_LOGIN`. Migrations run at startup under an
   advisory lock.
-- `backup.yml` runs every Monday at 02:00 IST and writes a `pg_dump` of the
-  `public` schema to the backup bucket.
+- `backup.yml` runs every Monday at 02:00 IST. It takes a `pg_dump` of the
+  `public` schema, checks that it restores into a throwaway database, and
+  uploads it to the backup bucket. The backup account can only add files to the
+  bucket (`roles/storage.objectCreator`); it can't read or delete them.
 
 Rollback: `gcloud run services update-traffic lockin-api --region asia-south1 --to-revisions <previous-revision>=100`.
-Restore: `pg_restore --no-owner --clean --if-exists -d "$DATABASE_URL" <file>.dump`.
+
+Restore, connected as the `lockin` role (the URL in `lockin-database-url`):
+
+```sh
+pg_restore -l <file>.dump | grep -v ' SCHEMA ' > restore.list
+pg_restore --no-owner --clean --if-exists --single-transaction --exit-on-error \
+  -L restore.list -d "$DATABASE_URL" <file>.dump
+```
+
+This replaces the current data, and either completes or changes nothing. Don't
+restore as an admin role: the tables would then belong to that role and the API
+would lose access to them.
 
 ## One-time Supabase setup
 
