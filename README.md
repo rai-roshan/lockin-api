@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.13.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.14.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 Authentication: Google OpenID Connect establishes identity; the API then issues one opaque session token per device, checks it in PostgreSQL on every request, and deletes it on logout. A session lives 90 days and is replaced by a fresh token through response headers when it is within 10 days of expiry.
 
@@ -85,6 +85,16 @@ internal/ratelimit owns the counting behind an interface (`Limiter`). The shippe
 ## Session history rollout
 
 Deploy the API before the iOS outbox upgrade. Migration 005 backs up retry evidence on each completed session, and the API continues populating the legacy event table for rollback compatibility. The history endpoint accepts a bounded UTC interval and an optional cursor. Each page belongs to the authenticated account. Retire the server event table in a later migration after deployment and rollback verification.
+
+## Session breaks
+
+A session in `POST /v1/sync` can carry `breaks`, and `GET /v1/focus-sessions` returns
+them. `durationSeconds` is the planned focus time, so a session that ran to its end has
+`endedAt` equal to `startedAt` plus `durationSeconds` plus every break. Breaks are stored
+in `focus_session_metadata`, with their session and only once. The app decides how long a
+break may last; the server only checks that breaks are in order, don't overlap and sit
+inside the session, which may span at most 48 hours. Deploy the API and migration 013
+before an app that sends breaks, because older servers refuse the whole upload.
 
 ## Focus categories
 

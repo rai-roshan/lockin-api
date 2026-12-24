@@ -42,7 +42,7 @@ func TestHistoryUpgrade(t *testing.T) {
 	_, err = db.Exec(ctx, "CREATE TABLE schema_versions(version integer PRIMARY KEY)")
 	must(err)
 	// Apply migrations 1-9 so all columns exist for the fixture INSERT.
-	// Migrate() will then apply 10-12.
+	// Migrate() will then apply the rest.
 	for index, sql := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions} {
 		_, err = db.Exec(ctx, sql)
 		must(err)

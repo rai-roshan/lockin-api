@@ -20,7 +20,15 @@ type created struct{ body any }
 
 type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
-func wrap(fn endpoint) http.HandlerFunc {
+const (
+	maxBody = 128 << 10
+	// Sessions carry any number of breaks, so uploads need more room.
+	maxSyncBody = 2 << 20
+)
+
+func wrap(fn endpoint) http.HandlerFunc { return wrapSized(maxBody, fn) }
+
+func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := uuid.Must(uuid.NewV7()).String()
 		w.Header().Set("X-Request-Id", id)
@@ -29,7 +37,7 @@ func wrap(fn endpoint) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
-		r.Body = http.MaxBytesReader(w, r.Body, 131072)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		result, e := fn(w, r)
 		if e != nil {
 			status := http.StatusServiceUnavailable
@@ -150,7 +158,7 @@ func New(s *auth.Service, limits Limits) http.Handler {
 		q := r.URL.Query()
 		return s.FocusHistory(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
 	})))
-	m.HandleFunc("POST /v1/sync", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("POST /v1/sync", wrapSized(maxSyncBody, authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
 		var req auth.SyncRequest
 		if decode(r, &req) != nil {
 			return nil, auth.Invalid
