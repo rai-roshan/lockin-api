@@ -9,13 +9,16 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$dir/lockin-api" ./cmd/api
-sed '/^FROM golang/,$d' Dockerfile > "$dir/Dockerfile"
+# An arm64 copy of the base can share its tag, and Docker's legacy builder then picks that one
+# whatever --platform says. So pull the amd64 base and name it by its own digest.
+BASE=debian:bookworm-slim
+docker pull --platform linux/amd64 "$BASE"
+digest=$(docker image inspect --platform linux/amd64 --format '{{.Id}}' "$BASE")
+sed -e '/^FROM golang/,$d' -e "s|^FROM $BASE |FROM debian@$digest |" Dockerfile > "$dir/Dockerfile"
 echo 'COPY lockin-api /usr/local/bin/lockin-api' >> "$dir/Dockerfile"
-# Pull the amd64 base explicitly: an arm64 copy left by a local build would otherwise be in the way.
-docker pull --platform linux/amd64 debian:bookworm-slim
 docker build --platform linux/amd64 -t "$1" "$dir"
 # The build pulled the amd64 base under the shared tag. Drop it so that local builds pull their own.
-docker image rm debian:bookworm-slim > /dev/null 2>&1 || true
+docker image rm "$BASE" > /dev/null 2>&1 || true
 
 arch=$(docker image inspect --format '{{.Architecture}}' "$1")
 if [ "$arch" != amd64 ]; then
