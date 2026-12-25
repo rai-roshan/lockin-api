@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.14.0"
+  "version": "0.15.0"
  },
  "paths": {
   "/health": {
@@ -580,7 +580,7 @@
    },
    "post": {
     "operationId": "CreateFocusCategory",
-    "description": "Reuse the same client-generated ID, trimmed name and colour on retry. Active names are unique within an account, ignoring case. Colour defaults to blue.",
+    "description": "Names that differ only in case or spacing are the same category within an account. If one already exists, including an archived one, it takes the sent name and colour, is restored if archived, and is returned with its own ID, which can differ from the one sent. Without a colour, an existing category keeps its colour and a new one is blue. Repeating a request is safe.",
     "security": [
      {
       "bearer": []
@@ -640,7 +640,7 @@
       }
      },
      "200": {
-      "description": "Existing ID with matching name and colour",
+      "description": "A category with this name already existed. It was updated and, if archived, restored",
       "content": {
        "application/json": {
         "schema": {
@@ -688,7 +688,7 @@
       }
      },
      "409": {
-      "description": "CATEGORY_CONFLICT (active name taken, or existing ID with a different name or colour)",
+      "description": "CATEGORY_CONFLICT (the ID belongs to a category with a different name)",
       "content": {
        "application/json": {
         "schema": {
@@ -848,7 +848,7 @@
       }
      },
      "409": {
-      "description": "CATEGORY_CONFLICT",
+      "description": "CATEGORY_CONFLICT (another category, possibly archived, has this name)",
       "content": {
        "application/json": {
         "schema": {

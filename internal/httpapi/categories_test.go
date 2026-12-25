@@ -106,7 +106,6 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	if first.Body.String() != second.Body.String() {
 		t.Fatal("creation retry changed the resource")
 	}
-	expect(call(http.MethodPost, collection, owner, map[string]string{"id": uuid.NewString(), "name": "reading"}), 409, "CATEGORY_CONFLICT")
 	expect(call(http.MethodPatch, resource, other, map[string]string{"name": "Other"}), 404, "CATEGORY_NOT_FOUND")
 	expect(call(http.MethodPatch, resource, owner, map[string]string{"name": "  "}), 422, "INVALID_CATEGORY")
 
@@ -222,8 +221,7 @@ func TestFocusCategoryColors(t *testing.T) {
 	if retry.Body.String() != teal.Body.String() {
 		t.Fatal("same-colour retry changed the resource")
 	}
-	expect(call(http.MethodPost, collection, owner, map[string]string{"id": tealID, "name": "Study", "color": "pink"}), 409, "CATEGORY_CONFLICT")
-	expect(call(http.MethodPost, collection, owner, map[string]string{"id": tealID, "name": "Study"}), 409, "CATEGORY_CONFLICT")
+	expect(call(http.MethodPost, collection, owner, map[string]string{"id": tealID, "name": "Another name"}), 409, "CATEGORY_CONFLICT")
 
 	for _, bad := range []any{"magenta", "Blue", "#324FC0", 3} {
 		expect(call(http.MethodPost, collection, owner, map[string]any{"id": uuid.NewString(), "name": "Bad", "color": bad}), 422, "INVALID_CATEGORY")
@@ -291,5 +289,99 @@ func TestFocusCategoryColors(t *testing.T) {
 	}
 	if _, err := h.db.Exec(ctx, "UPDATE focus_categories SET color='magenta' WHERE owner_int_id=$1 AND id=$2", ownerIntID, legacyID); err == nil {
 		t.Fatal("database accepted an unknown colour")
+	}
+}
+
+func TestFocusCategoryKeys(t *testing.T) {
+	h := newCategoryHarness(t)
+	ctx, call, expect := context.Background(), h.call, h.expect
+	ownerID, owner := h.login()
+	_, other := h.login()
+	const collection = "/v1/focus-categories"
+	save := func(method, path, token string, body any, status int) auth.FocusCategory {
+		t.Helper()
+		w := call(method, path, token, body)
+		expect(w, status, "")
+		var c auth.FocusCategory
+		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil {
+			t.Fatalf("bad category body: %s", w.Body)
+		}
+		return c
+	}
+	add := func(token, name, color string, status int) auth.FocusCategory {
+		t.Helper()
+		body := map[string]string{"id": uuid.NewString(), "name": name}
+		if color != "" {
+			body["color"] = color
+		}
+		return save(http.MethodPost, collection, token, body, status)
+	}
+	key := func(c auth.FocusCategory) string {
+		t.Helper()
+		var key string
+		if err := h.db.QueryRow(ctx, "SELECT key_word FROM focus_categories WHERE id=$1", c.ID).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := h.db.QueryRow(ctx, "SELECT count(*) FROM focus_categories c JOIN users u ON u.int_id=c.owner_int_id WHERE u.id=$1", ownerID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// A matching name updates the existing category and keeps its ID and creation time.
+	deep := add(owner, "Deep Work", "teal", 201)
+	match := add(owner, " deep   WORK ", "red", 200)
+	if match.ID != deep.ID || !match.CreatedAt.Equal(deep.CreatedAt) || match.Name != "deep   WORK" ||
+		match.Color != "red" || !match.UpdatedAt.After(deep.UpdatedAt) || key(match) != "deep_work" {
+		t.Fatalf("match: %+v, want an update of %+v", match, deep)
+	}
+	if kept := add(owner, "deep   WORK", "", 200); kept != match {
+		t.Fatalf("a repeat without a colour changed the category: %+v", kept)
+	}
+	if hyphen := add(owner, "Deep-Work", "", 201); hyphen.ID == deep.ID || hyphen.Color != "blue" {
+		t.Fatalf("hyphenated name: %+v", hyphen)
+	}
+	if theirs := add(other, "Deep Work", "pink", 201); theirs.ID == deep.ID {
+		t.Fatal("matched another user's category")
+	}
+
+	// A rename moves the key, which frees the old name and refuses a taken one.
+	deepPath := collection + "/" + deep.ID.String()
+	if c := save(http.MethodPatch, deepPath, owner, map[string]string{"name": "Study"}, 200); key(c) != "study" {
+		t.Fatalf("key after rename: %q", key(c))
+	}
+	if c := save(http.MethodPatch, deepPath, owner, map[string]string{"color": "green"}, 200); key(c) != "study" {
+		t.Fatalf("key after recolour: %q", key(c))
+	}
+	again := add(owner, "Deep Work", "blue", 201)
+	againPath := collection + "/" + again.ID.String()
+	expect(call(http.MethodPatch, againPath, owner, map[string]string{"name": "STUDY"}), 409, "CATEGORY_CONFLICT")
+	save(http.MethodPatch, againPath, owner, map[string]string{"name": "DEEP work"}, 200)
+
+	// An archived category keeps its key, and adding its name restores it.
+	save(http.MethodPatch, deepPath, owner, map[string]bool{"archived": true}, 200)
+	expect(call(http.MethodPatch, againPath, owner, map[string]string{"name": "Study"}), 409, "CATEGORY_CONFLICT")
+	if restored := add(owner, "study", "purple", 200); restored.ID != deep.ID || restored.ArchivedAt != nil ||
+		restored.Name != "study" || restored.Color != "purple" {
+		t.Fatalf("restore: %+v", restored)
+	}
+
+	// Two devices adding the same name at once end up with one category.
+	before := count()
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for _, name := range []string{"Music", "music"} {
+		go func() {
+			results <- call(http.MethodPost, collection, owner, map[string]string{"id": uuid.NewString(), "name": name})
+		}()
+	}
+	if a, b := <-results, <-results; a.Code+b.Code != 401 || (a.Code != 200 && a.Code != 201) {
+		t.Fatalf("concurrent adds: %d %s, %d %s", a.Code, a.Body, b.Code, b.Body)
+	}
+	if after := count(); after != before+1 {
+		t.Fatalf("concurrent adds created %d categories", after-before)
 	}
 }

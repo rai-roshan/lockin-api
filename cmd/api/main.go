@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"lockin-api/internal/auth"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -55,10 +57,40 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener, drai
 	return nil
 }
 
+// backfillCategoryKeys prints every category with its key, and exits with an error if keys would clash.
+func backfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) {
+	categories, err := auth.BackfillCategoryKeys(ctx, db, dryRun)
+	changed := 0
+	for _, c := range categories {
+		note := ""
+		if c.Changed {
+			changed++
+			note += " [new key]"
+		}
+		if c.Archived {
+			note += " [deleted]"
+		}
+		if c.Duplicate {
+			note += " [DUPLICATE]"
+		}
+		fmt.Printf("user %d  %s  %q -> %s%s\n", c.OwnerIntID, c.ID, c.Name, c.Key, note)
+	}
+	if err != nil {
+		log.Fatal("category key backfill failed: ", err)
+	}
+	if dryRun {
+		fmt.Printf("Dry run: %d of %d categories need a new key, no duplicates. Nothing was changed.\n", changed, len(categories))
+	} else {
+		fmt.Printf("Updated %d of %d categories. Every category has a key.\n", changed, len(categories))
+	}
+}
+
 func main() {
-	migrateOnly := len(os.Args) == 2 && os.Args[1] == "migrate"
-	if len(os.Args) > 1 && !migrateOnly {
-		log.Fatal("usage: lockin-api [migrate]")
+	command := strings.Join(os.Args[1:], " ")
+	switch command {
+	case "", "migrate", "backfill-category-keys", "backfill-category-keys --dry-run":
+	default:
+		log.Fatal("usage: lockin-api [migrate | backfill-category-keys [--dry-run]]")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -71,10 +103,18 @@ func main() {
 		log.Fatal("invalid database configuration")
 	}
 	defer db.Close()
+	if command == "backfill-category-keys --dry-run" {
+		backfillCategoryKeys(ctx, db, true)
+		return
+	}
 	if auth.Migrate(ctx, db) != nil {
 		log.Fatal("database migration failed")
 	}
-	if migrateOnly {
+	switch command {
+	case "migrate":
+		return
+	case "backfill-category-keys":
+		backfillCategoryKeys(ctx, db, false)
 		return
 	}
 	// Not ctx: sign-ins still draining after SIGTERM may need to fetch Google's keys.

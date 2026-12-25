@@ -30,6 +30,14 @@ api: image
 
 setup: seed api verify
 
+# Fills in the key_word of production categories. Pass --dry-run to only look.
+backfill-categories *args:
+    #!/bin/sh
+    set -eu
+    DATABASE_URL=$(gcloud secrets versions access latest --secret=lockin-database-url --project lock-in-app-517807)
+    export DATABASE_URL
+    go run ./cmd/api backfill-category-keys {{args}}
+
 verify:
     #!/bin/sh
     set -eu
