@@ -48,6 +48,7 @@ environment if you want to approve each deploy.
 
 ## Workflows
 
+- `test.yml` runs the Go tests on `main` only (or by hand).
 - `deploy.yml` runs after the tests pass on `main` (or by hand). It builds the
   image, pushes it tagged with the commit SHA, deploys it by digest and checks
   that `/health` answers `200` (the database is reachable) and `/v1/me` answers
@@ -57,6 +58,24 @@ environment if you want to approve each deploy.
   `public` schema, checks that it restores into a throwaway database, and
   uploads it to the backup bucket. The backup account can only add files to the
   bucket (`roles/storage.objectCreator`); it can't read or delete them.
+
+### Without GitHub Actions
+
+When Actions is unavailable (for example, the free minutes are used up), merging
+to `main` doesn't deploy, and the weekly backup doesn't run. Do both from a Mac
+with Go, Colima and `gcloud` signed in to an account that can manage the project:
+
+```sh
+just backup-production   # dump the database and upload it to the bucket
+just deploy              # run the tests, then build, push, deploy and check
+```
+
+`just deploy` only accepts a clean checkout of the latest `main`. It changes the
+image and keeps the service's other settings, so a change to the flags in
+`deploy.yml` still needs that workflow. `just backup-production` doesn't do the
+restore check.
+
+Pull requests don't run the tests, so run `just test` before merging.
 
 Rollback: `gcloud run services update-traffic lockin-api --region asia-south1 --to-revisions <previous-revision>=100`.
 

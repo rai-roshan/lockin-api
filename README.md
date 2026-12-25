@@ -24,6 +24,7 @@ placeholder Google audience is enough for this check.
 | `just postgres` | Pulls PostgreSQL 17, starts it, and waits for readiness. |
 | `just seed` | Applies the versioned auth schema, including `users`, in a one-off container. Safe to rerun. Create user records through sign-in. |
 | `just setup` | Runs database startup, migration, API deployment, and the HTTP smoke test. |
+| `just test` | Runs the Go tests with the race detector against a separate `lockin_test` database. Needs Go 1.26+. Pull requests don't run them in CI. |
 | `just down` | Stops and removes the stack containers while retaining the PostgreSQL volume. |
 
 `just env` creates an ignored `.env` from `.env.example` with a random
