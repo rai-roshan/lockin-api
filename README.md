@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.14.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.15.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 Authentication: Google OpenID Connect establishes identity; the API then issues one opaque session token per device, checks it in PostgreSQL on every request, and deletes it on logout. A session lives 90 days and is replaced by a fresh token through response headers when it is within 10 days of expiry.
 
@@ -105,3 +105,14 @@ includes the category ID and its start-time name snapshot on `create_start`.
 Legacy uploads can omit the ID. Migration 006 adds the category foreign key
 without rewriting session names, event IDs, or retry fingerprints. Deploy the
 API and migration before releasing the category picker.
+
+Each category has a `key_word`, computed by `categoryKey` from its name: lowercase,
+with runs of spaces as one `_`. It is unique per user, archived categories included,
+and isn't returned by the API. Creating a category whose key exists updates that
+category's name and colour, restores it if archived, and returns it with its own ID.
+Renaming onto another category's key is refused with `CATEGORY_CONFLICT`.
+
+Migration 014 adds the column empty. `just backfill-categories --dry-run` shows the
+production keys and any duplicates; `just backfill-categories` applies the migration
+and fills the keys in. Run it before deploying this version, again right after, and
+whenever `categoryKey` changes. It is safe to repeat.
