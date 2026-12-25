@@ -18,8 +18,8 @@ if [ "$sha" != "$(git rev-parse origin/main)" ] || [ -n "$(git status --porcelai
     exit 1
 fi
 
+deploy/build.sh "$IMAGE:$sha"
 gcloud auth configure-docker "$REGISTRY" --quiet
-docker build --platform linux/amd64 -t "$IMAGE:$sha" .
 docker push "$IMAGE:$sha"
 ref=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$sha")
 
