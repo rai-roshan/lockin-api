@@ -158,6 +158,10 @@ func New(s *auth.Service, limits Limits) http.Handler {
 		q := r.URL.Query()
 		return s.FocusHistory(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
 	})))
+	m.HandleFunc("GET /v1/focus-stats", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
+		q := r.URL.Query()
+		return s.FocusStats(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("tz"))
+	})))
 	m.HandleFunc("POST /v1/sync", wrapSized(maxSyncBody, authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
 		var req auth.SyncRequest
 		if decode(r, &req) != nil {

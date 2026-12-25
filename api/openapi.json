@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.15.0"
+  "version": "0.16.0"
  },
  "paths": {
   "/health": {
@@ -1042,6 +1042,60 @@
     }
    }
   },
+  "/v1/focus-stats": {
+   "get": {
+    "operationId": "FocusStats",
+    "description": "Per-day focused totals over a calendar range in the given IANA time zone, plus the account's daily-focus streak. focusedSeconds per day is the sum over sessions started that local day of (ended - started) minus break time. A day counts towards the streak at 600+ focused seconds; the current streak stays alive while the last active day is today or yesterday in tz. Days with no sessions are omitted. Range span is at most ~1 year.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "description": "First calendar day, YYYY-MM-DD, interpreted in tz.",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "description": "Last calendar day, YYYY-MM-DD, interpreted in tz.",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": true,
+      "description": "IANA time zone name, e.g. Europe/London.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Per-day totals and streak",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FocusStatsResult"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/sync": {
    "post": {
     "operationId": "sync",
@@ -1521,6 +1575,65 @@
     "required": [
      "sessions",
      "feedback"
+    ]
+   },
+   "FocusStatsResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "days": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "date": {
+         "type": "string",
+         "format": "date"
+        },
+        "focusedSeconds": {
+         "type": "integer",
+         "format": "int64",
+         "description": "Focused seconds that day: span minus breaks, summed over the day's sessions."
+        },
+        "sessionCount": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "date",
+        "focusedSeconds",
+        "sessionCount"
+       ]
+      }
+     },
+     "streak": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "current": {
+        "type": "integer",
+        "description": "Length in days of the active streak, 0 if it has lapsed."
+       },
+       "best": {
+        "type": "integer",
+        "description": "Longest streak ever, in days."
+       },
+       "lastActiveDate": {
+        "type": "string",
+        "format": "date",
+        "description": "Most recent qualifying day; omitted if none."
+       }
+      },
+      "required": [
+       "current",
+       "best"
+      ]
+     }
+    },
+    "required": [
+     "days",
+     "streak"
     ]
    },
    "FocusBreak": {

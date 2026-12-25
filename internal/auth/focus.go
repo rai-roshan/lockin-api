@@ -30,6 +30,7 @@ type FocusSession struct {
 type SessionReceipt struct {
 	ClientID string `json:"clientId"`
 	ServerID int64  `json:"serverId"`
+	Inserted bool   `json:"-"` // true only when this call wrote a new row (not an idempotent replay)
 }
 
 func validSessionMood(mood string) bool {
@@ -150,7 +151,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		}
 	}
 
-	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID}, nil
+	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID, Inserted: true}, nil
 }
 
 func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {
