@@ -54,3 +54,22 @@ verify:
 
 down:
     {{compose}} down
+
+# Runs the Go tests against a separate lockin_test database.
+test: postgres
+    #!/bin/sh
+    set -eu
+    . ./.env
+    user=${POSTGRES_USER:-lockin}
+    endpoint=$({{compose}} port postgres 5432)
+    {{compose}} exec -T postgres psql -U "$user" -d "${POSTGRES_DB:-lockin}" -Atc "SELECT 1 FROM pg_database WHERE datname='lockin_test'" | grep -q 1 ||
+        {{compose}} exec -T postgres createdb -U "$user" lockin_test
+    TEST_DATABASE_URL="postgres://$user:$POSTGRES_PASSWORD@$endpoint/lockin_test?sslmode=disable" go test -race -count=1 ./...
+
+# Dumps the production database and uploads it to the backup bucket.
+backup-production: runtime
+    deploy/backup.sh
+
+# Tests, builds and deploys the current main to production without GitHub Actions.
+deploy: test
+    deploy/deploy.sh

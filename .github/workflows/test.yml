@@ -1,5 +1,12 @@
 name: Authentication contract
-on: [push, pull_request]
+
+# Not on pull requests, to stay within the free Actions minutes: run
+# `just test` before merging. Deploys wait for this to pass on main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
 jobs:
   integration:
     runs-on: ubuntu-latest
