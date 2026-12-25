@@ -48,6 +48,9 @@ var focusSessionMetadata string
 //go:embed migrations/014_focus_category_key.sql
 var focusCategoryKey string
 
+//go:embed migrations/015_focus_streak.sql
+var focusStreak string
+
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	tx, e := db.Begin(ctx)
 	if e != nil {
@@ -60,7 +63,7 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	if _, e = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_versions(version integer PRIMARY KEY)"); e != nil {
 		return e
 	}
-	for index, migration := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions, focusCleanup, dropSessionEvents, idRedesign, focusSessionMetadata, focusCategoryKey} {
+	for index, migration := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions, focusCleanup, dropSessionEvents, idRedesign, focusSessionMetadata, focusCategoryKey, focusStreak} {
 		version := index + 1
 		var applied bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_versions WHERE version=$1)", version).Scan(&applied); err != nil {
