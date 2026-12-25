@@ -1,4 +1,4 @@
-# First, so that deploy/deploy.sh can build it alone and add a binary compiled on the Mac.
+# First, because deploy/build.sh takes everything above the Go stage and adds a binary compiled on the Mac.
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
