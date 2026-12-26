@@ -98,6 +98,11 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	err := tx.QueryRow(ctx, `SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
 		ownerIntID, session.ClientID).Scan(&existingServerID)
 	if err == nil {
+		// The first upload's reply can be lost, and the answer picked before the retry. Save it now:
+		// the app deletes its copy once this session is "ok".
+		if err = saveMood(ctx, tx, existingServerID, session); err != nil {
+			return receipt, err
+		}
 		return SessionReceipt{ClientID: session.ClientID.String(), ServerID: existingServerID}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -142,16 +147,22 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		return receipt, err
 	}
 
-	if session.Mood != nil && *session.Mood != "skipped" {
-		submitted := session.MoodSubmittedAt.UTC().Truncate(time.Microsecond)
-		_, err = tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
-			VALUES ($1,$2,$3)`, serverID, *session.Mood, submitted)
-		if err != nil {
-			return receipt, err
-		}
+	if err = saveMood(ctx, tx, serverID, session); err != nil {
+		return receipt, err
 	}
 
 	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID, Inserted: true}, nil
+}
+
+// saveMood stores the answer sent with a session, if there is one. The first stored answer stands.
+func saveMood(ctx context.Context, tx pgx.Tx, serverID int64, session FocusSession) error {
+	if session.Mood == nil || *session.Mood == "skipped" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+		VALUES ($1,$2,$3) ON CONFLICT (session_server_id) DO NOTHING`,
+		serverID, *session.Mood, session.MoodSubmittedAt.UTC().Truncate(time.Microsecond))
+	return err
 }
 
 func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {

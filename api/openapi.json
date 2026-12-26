@@ -1472,7 +1472,7 @@
        "great",
        "skipped"
       ],
-      "description": "Co-submitted mood. 'skipped' means the person declined; it is accepted but not stored."
+      "description": "Co-submitted mood. 'skipped' means the person declined; it is accepted but not stored. If the session is already stored without a mood, this one is saved; an existing mood is kept."
      },
      "moodSubmittedAt": {
       "type": "string",
