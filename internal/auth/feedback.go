@@ -52,7 +52,8 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, ownerIntID int64, clientID uu
 	var result SessionFeedback
 	var serverID int64
 	var started time.Time
-	err := tx.QueryRow(ctx, "SELECT server_id, started_at FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2",
+	err := tx.QueryRow(ctx, `-- name: feedback_session
+		SELECT server_id, started_at FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
 		ownerIntID, clientID).Scan(&serverID, &started)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, false, SessionNotFound
@@ -63,7 +64,8 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, ownerIntID int64, clientID uu
 	if submitted.Before(started) {
 		return result, false, InvalidFeedback
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+	tag, err := tx.Exec(ctx, `-- name: feedback_insert
+		INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
 		VALUES ($1,$2,$3) ON CONFLICT (session_server_id) DO NOTHING`, serverID, mood, submitted)
 	if err != nil {
 		return result, false, err
@@ -72,7 +74,8 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, ownerIntID int64, clientID uu
 		return SessionFeedback{clientID, mood, submitted}, true, nil
 	}
 	result.Session = clientID
-	err = tx.QueryRow(ctx, "SELECT mood, submitted_at FROM focus_session_feedback WHERE session_server_id=$1",
+	err = tx.QueryRow(ctx, `-- name: feedback_existing
+		SELECT mood, submitted_at FROM focus_session_feedback WHERE session_server_id=$1`,
 		serverID).Scan(&result.Mood, &result.SubmittedAt)
 	if err != nil {
 		return result, false, err

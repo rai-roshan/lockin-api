@@ -95,7 +95,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	session.EndedAt = session.EndedAt.UTC()
 
 	var existingServerID int64
-	err := tx.QueryRow(ctx, `SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
+	err := tx.QueryRow(ctx, `-- name: focus_find
+		SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
 		ownerIntID, session.ClientID).Scan(&existingServerID)
 	if err == nil {
 		return SessionReceipt{ClientID: session.ClientID.String(), ServerID: existingServerID}, nil
@@ -105,7 +106,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	}
 
 	var collision bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM focus_sessions
+	err = tx.QueryRow(ctx, `-- name: focus_overlap
+		SELECT EXISTS(SELECT 1 FROM focus_sessions
 		WHERE owner_int_id=$1 AND $2::timestamptz<$3::timestamptz
 		AND started_at<ended_at AND started_at<$3 AND ended_at>$2
 		AND started_at>=$2::timestamptz - $4::interval)`,
@@ -119,7 +121,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 	if session.CategoryID != nil {
 		var owned bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND id=$2)",
+		err = tx.QueryRow(ctx, `-- name: focus_category
+		SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND id=$2)`,
 			ownerIntID, *session.CategoryID).Scan(&owned)
 		if err != nil {
 			return receipt, err
@@ -130,7 +133,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	}
 
 	var serverID int64
-	err = tx.QueryRow(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_id)
+	err = tx.QueryRow(ctx, `-- name: focus_insert
+		INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING server_id`,
 		ownerIntID, session.ClientID, strings.TrimSpace(session.Name), session.StartedAt, session.EndedAt,
 		session.DurationSeconds, session.CompletionReason, session.CategoryID).Scan(&serverID)
@@ -144,7 +148,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 	if session.Mood != nil && *session.Mood != "skipped" {
 		submitted := session.MoodSubmittedAt.UTC().Truncate(time.Microsecond)
-		_, err = tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+		_, err = tx.Exec(ctx, `-- name: focus_mood_insert
+		INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
 			VALUES ($1,$2,$3)`, serverID, *session.Mood, submitted)
 		if err != nil {
 			return receipt, err
@@ -156,7 +161,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {
 	var ownerIntID int64
-	err := tx.QueryRow(ctx, "SELECT int_id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&ownerIntID)
+	err := tx.QueryRow(ctx, `-- name: owner_lock
+		SELECT int_id FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&ownerIntID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, Unauthorized
 	}

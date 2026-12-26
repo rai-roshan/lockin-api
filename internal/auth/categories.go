@@ -61,7 +61,8 @@ var categoryColors = map[string]bool{
 }
 
 func (s *Service) ListFocusCategories(ctx context.Context, userID string, includeArchived bool) ([]FocusCategory, error) {
-	rows, err := s.db.Query(ctx, "SELECT "+categoryColumns+`
+	rows, err := s.db.Query(ctx, `-- name: category_list
+		SELECT `+categoryColumns+`
 		FROM focus_categories WHERE owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND ($2 OR archived_at IS NULL)
 		ORDER BY lower(name),id`, userID, includeArchived)
 	if err != nil {
@@ -98,7 +99,7 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uui
 	if err != nil {
 		return FocusCategory{}, false, err
 	}
-	c, err := readCategory(tx.QueryRow(ctx, `
+	c, err := readCategory(tx.QueryRow(ctx, `-- name: category_restore
 		UPDATE focus_categories SET name=$3, color=COALESCE(NULLIF($4,''),color), archived_at=NULL,
 		    updated_at=CASE WHEN name<>$3 OR ($4<>'' AND color<>$4) OR archived_at IS NOT NULL
 		                    THEN clock_timestamp() ELSE updated_at END
@@ -112,7 +113,8 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uui
 	if color == "" {
 		color = DefaultCategoryColor
 	}
-	c, err = readCategory(tx.QueryRow(ctx, "INSERT INTO focus_categories(owner_int_id,id,name,key_word,color) VALUES($1,$2,$3,$4,$5) RETURNING "+categoryColumns, ownerIntID, id, name, key, color))
+	c, err = readCategory(tx.QueryRow(ctx, `-- name: category_insert
+		INSERT INTO focus_categories(owner_int_id,id,name,key_word,color) VALUES($1,$2,$3,$4,$5) RETURNING `+categoryColumns, ownerIntID, id, name, key, color))
 	if err != nil {
 		return FocusCategory{}, false, categoryWriteError(err)
 	}
@@ -147,7 +149,7 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uui
 	if err != nil {
 		return FocusCategory{}, err
 	}
-	c, err := readCategory(tx.QueryRow(ctx, `
+	c, err := readCategory(tx.QueryRow(ctx, `-- name: category_update
 		UPDATE focus_categories SET name=COALESCE($3,name), key_word=COALESCE($6,key_word), color=COALESCE($5,color),
 		    archived_at=CASE WHEN $4 THEN COALESCE(archived_at,clock_timestamp()) ELSE archived_at END,
 		    updated_at=CASE WHEN ($4 AND archived_at IS NULL) OR ($3 IS NOT NULL AND name<>$3)

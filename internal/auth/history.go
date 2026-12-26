@@ -56,7 +56,7 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 		position = &after.Start
 		afterServerID = &after.ServerID
 	}
-	rows, err := s.db.Query(ctx, `
+	rows, err := s.db.Query(ctx, `-- name: history_page
         SELECT f.server_id,f.client_id,f.name,f.started_at,f.ended_at,f.duration_seconds,
                f.completion_reason, f.category_id, fb.mood
         FROM focus_sessions f

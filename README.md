@@ -66,7 +66,7 @@ The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Termina
 5. Logout runs after sync: upload any queued sessions and check-ins first, then `POST /v1/auth/logout` with the bearer token, which revokes every session for the device. A repeat against an already-revoked session is also 204. Offline, clear local state and resend the logout on reconnect.
 
 ## Backend boundaries
-cmd/api assembles configuration and trusted dependencies. internal/httpapi translates wire requests, errors and correlation IDs, and its `requireSession` middleware authenticates every protected route and surfaces session renewals. internal/auth owns identity verification and the session store. The fixed Google issuer and unique Google subject identify accounts. Session and token lookups use SHA-256 digests; stores never hold a raw token. The session store is an interface (`SessionStore`) with a PostgreSQL implementation, so a cache-backed store can replace it without touching the handlers. Expired sessions are purged daily. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 8 seconds to finish before it exits. Keep credentials and request bodies out of proxy logs.
+cmd/api assembles configuration and trusted dependencies. internal/httpapi translates wire requests, errors and correlation IDs, and its `requireSession` middleware authenticates every protected route and surfaces session renewals. internal/auth owns identity verification and the session store. The fixed Google issuer and unique Google subject identify accounts. Session and token lookups use SHA-256 digests; stores never hold a raw token. The session store is an interface (`SessionStore`) with a PostgreSQL implementation, so a cache-backed store can replace it without touching the handlers. Expired sessions are purged daily. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 7 seconds to finish, sends the last metrics and exits. Keep credentials and request bodies out of proxy logs.
 
 Tests use synthetic identity tokens. Configured iOS and backend client IDs must be checked during the iPhone integration milestone.
 
@@ -82,6 +82,17 @@ Each limit allows a burst of its full size and refills evenly over a minute. The
 A refused request gets 429 `RATE_LIMITED` with `Retry-After` in seconds, and does not count against the limit. The client IP is the last `X-Forwarded-For` entry, which is the one Cloud Run adds. Putting a load balancer in front changes which entry is right, so update `clientIP` in `internal/httpapi/ratelimit.go` with it.
 
 internal/ratelimit owns the counting behind an interface (`Limiter`). The shipped `Memory` limiter counts inside the process, which is exact while the service is capped at one instance. Before raising that cap, add a `Limiter` backed by a shared cache and pass it to `httpapi.New` in `cmd/api/main.go`; no handler changes. If a limiter returns an error, the request is let through and the error is logged.
+
+## Metrics
+internal/metrics times requests and SQL queries, watches the connection pool and Go runtime, and pushes totals every minute with OpenTelemetry. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, so local runs and tests send nothing. Production sends to Grafana Cloud; see [deploy/README.md](deploy/README.md#metrics).
+
+| Metric | Labels |
+| --- | --- |
+| `http.server.request.duration` | route pattern, method, status |
+| `db.client.operation.duration`, `db.client.operation.errors` | query name, operation type |
+| `pgxpool.*`, `go.*` | none that identify anyone |
+
+A query takes its name from a leading `-- name: some_name` comment, so give each new query one. Never put IDs, names, emails, IP addresses or SQL text in a label: they are private, and every different value is a new series.
 
 ## Session history rollout
 

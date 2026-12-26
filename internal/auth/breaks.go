@@ -51,7 +51,8 @@ func saveBreaks(ctx context.Context, tx pgx.Tx, sessionID int64, breaks []FocusB
 	for i, b := range breaks {
 		types[i], starts[i], durations[i] = b.Type, b.StartedAt.UTC(), b.DurationSeconds
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO focus_session_metadata(focus_session_id,type,start_time,duration_seconds)
+	_, err := tx.Exec(ctx, `-- name: breaks_insert
+		INSERT INTO focus_session_metadata(focus_session_id,type,start_time,duration_seconds)
 		SELECT $1,* FROM unnest($2::text[],$3::timestamptz[],$4::bigint[])`, sessionID, types, starts, durations)
 	return err
 }
@@ -67,7 +68,8 @@ func (s *Service) addBreaks(ctx context.Context, sessions []FocusSummary) error 
 		ids[i] = session.ServerID
 		position[session.ServerID] = i
 	}
-	rows, err := s.db.Query(ctx, `SELECT focus_session_id,type,start_time,duration_seconds FROM focus_session_metadata
+	rows, err := s.db.Query(ctx, `-- name: breaks_list
+		SELECT focus_session_id,type,start_time,duration_seconds FROM focus_session_metadata
 		WHERE focus_session_id=ANY($1) AND type=$2 ORDER BY focus_session_id,start_time`, ids, breakType)
 	if err != nil {
 		return err

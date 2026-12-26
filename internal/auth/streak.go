@@ -54,7 +54,8 @@ func (s *Service) FocusStats(ctx context.Context, userID, from, to, tzName strin
 	}
 
 	var ownerIntID int64
-	if err := s.db.QueryRow(ctx, "SELECT int_id FROM users WHERE id=$1", userID).Scan(&ownerIntID); err != nil {
+	if err := s.db.QueryRow(ctx, `-- name: stats_owner
+		SELECT int_id FROM users WHERE id=$1`, userID).Scan(&ownerIntID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return result, Unauthorized
 		}
@@ -77,7 +78,7 @@ func (s *Service) FocusStats(ctx context.Context, userID, from, to, tzName strin
 // dailyTotals sums focused seconds (session span minus its breaks) per local day, bounding
 // started_at by the UTC span of the local range so the existing (owner, started_at) index serves it.
 func (s *Service) dailyTotals(ctx context.Context, ownerIntID int64, tzName, from, to string) ([]DayStat, error) {
-	rows, err := s.db.Query(ctx, `
+	rows, err := s.db.Query(ctx, `-- name: stats_daily
 		SELECT to_char((f.started_at AT TIME ZONE $2)::date, 'YYYY-MM-DD') AS d,
 		       SUM(EXTRACT(EPOCH FROM (f.ended_at - f.started_at)) - COALESCE(b.sec, 0))::bigint AS sec,
 		       COUNT(*) AS cnt
@@ -107,7 +108,8 @@ func (s *Service) ensureStreak(ctx context.Context, ownerIntID int64, tzName str
 	var tzStored *string
 	var start, last *time.Time
 	var longest *int
-	err := s.db.QueryRow(ctx, `SELECT u.time_zone, st.streak_start, st.streak_last, st.longest
+	err := s.db.QueryRow(ctx, `-- name: streak_read
+		SELECT u.time_zone, st.streak_start, st.streak_last, st.longest
 		FROM users u LEFT JOIN focus_streak st ON st.owner_int_id = u.int_id WHERE u.int_id = $1`,
 		ownerIntID).Scan(&tzStored, &start, &last, &longest)
 	if err != nil {
@@ -128,10 +130,12 @@ func (s *Service) recomputeAndRead(ctx context.Context, ownerIntID int64, tzName
 	}
 	defer tx.Rollback(ctx)
 	var locked int64
-	if err := tx.QueryRow(ctx, "SELECT int_id FROM users WHERE int_id=$1 FOR UPDATE", ownerIntID).Scan(&locked); err != nil {
+	if err := tx.QueryRow(ctx, `-- name: streak_owner_lock
+		SELECT int_id FROM users WHERE int_id=$1 FOR UPDATE`, ownerIntID).Scan(&locked); err != nil {
 		return StreakSummary{}, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE users SET time_zone=$2 WHERE int_id=$1", ownerIntID, tzName); err != nil {
+	if _, err := tx.Exec(ctx, `-- name: time_zone_save
+		UPDATE users SET time_zone=$2 WHERE int_id=$1`, ownerIntID, tzName); err != nil {
 		return StreakSummary{}, err
 	}
 	start, last, longest, err := recomputeStreak(ctx, tx, ownerIntID, tzName)
@@ -147,7 +151,7 @@ func (s *Service) recomputeAndRead(ctx context.Context, ownerIntID int64, tzName
 // recomputeStreak rebuilds the streak row from the account's active days (10+ focused minutes) in
 // tzName and upserts it. Called under the owner lock, from the sync write path and from a read.
 func recomputeStreak(ctx context.Context, tx pgx.Tx, ownerIntID int64, tzName string) (start, last *time.Time, longest int, err error) {
-	rows, err := tx.Query(ctx, `
+	rows, err := tx.Query(ctx, `-- name: streak_days
 		SELECT d FROM (
 		  SELECT (f.started_at AT TIME ZONE $2)::date AS d,
 		         SUM(EXTRACT(EPOCH FROM (f.ended_at - f.started_at)) - COALESCE(b.sec, 0)) AS sec
@@ -172,11 +176,13 @@ func recomputeStreak(ctx context.Context, tx pgx.Tx, ownerIntID int64, tzName st
 
 	longest, start, last = walkStreak(days)
 	if last == nil {
-		_, err = tx.Exec(ctx, `INSERT INTO focus_streak(owner_int_id,streak_start,streak_last,longest)
+		_, err = tx.Exec(ctx, `-- name: streak_clear
+			INSERT INTO focus_streak(owner_int_id,streak_start,streak_last,longest)
 			VALUES($1,NULL,NULL,0)
 			ON CONFLICT(owner_int_id) DO UPDATE SET streak_start=NULL,streak_last=NULL,longest=0`, ownerIntID)
 	} else {
-		_, err = tx.Exec(ctx, `INSERT INTO focus_streak(owner_int_id,streak_start,streak_last,longest)
+		_, err = tx.Exec(ctx, `-- name: streak_save
+			INSERT INTO focus_streak(owner_int_id,streak_start,streak_last,longest)
 			VALUES($1,$2,$3,$4)
 			ON CONFLICT(owner_int_id) DO UPDATE SET streak_start=$2,streak_last=$3,longest=$4`,
 			ownerIntID, *start, *last, longest)
