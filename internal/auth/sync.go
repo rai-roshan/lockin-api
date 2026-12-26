@@ -74,13 +74,15 @@ func (s *Service) Sync(ctx context.Context, userID string, req SyncRequest) (Syn
 		return result, err
 	}
 
-	anyInserted := false
+	var saved []savedSession
 	for _, in := range req.Sessions {
 		sr, inserted, err := applyOneSession(ctx, tx, ownerIntID, in)
 		if err != nil {
 			return result, err
 		}
-		anyInserted = anyInserted || inserted
+		if inserted != nil {
+			saved = append(saved, *inserted)
+		}
 		result.Sessions = append(result.Sessions, sr)
 	}
 	for _, in := range req.Feedback {
@@ -94,7 +96,7 @@ func (s *Service) Sync(ctx context.Context, userID string, req SyncRequest) (Syn
 	// Keep the maintained streak in step with the sessions just written. One recompute per sync
 	// (not per session), under the owner lock this tx already holds. Skipped until the user's time
 	// zone is known — the first /v1/focus-stats read stores it and recomputes then.
-	if anyInserted {
+	if len(saved) > 0 {
 		var tz *string
 		if err := tx.QueryRow(ctx, `-- name: time_zone_read
 		SELECT time_zone FROM users WHERE int_id=$1`, ownerIntID).Scan(&tz); err != nil {
@@ -106,10 +108,24 @@ func (s *Service) Sync(ctx context.Context, userID string, req SyncRequest) (Syn
 			}
 		}
 	}
-	return result, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return result, err
+	}
+	for _, session := range saved {
+		s.product.SessionSaved(ctx, session.category, session.endedEarly, session.focused)
+	}
+	return result, nil
 }
 
-func applyOneSession(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncSession) (SyncSessionResult, bool, error) {
+// savedSession is what the metrics need to know about a session written by a sync.
+type savedSession struct {
+	category   string
+	endedEarly bool
+	focused    time.Duration
+}
+
+// applyOneSession saves a session. The savedSession is nil unless this call wrote a new row.
+func applyOneSession(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncSession) (SyncSessionResult, *savedSession, error) {
 	clientID, err := uuid.Parse(in.ClientID)
 	session := FocusSession{
 		ClientID:         clientID,
@@ -124,15 +140,19 @@ func applyOneSession(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncSe
 		Breaks:           in.Breaks,
 	}
 	if err != nil || !session.valid() {
-		return SyncSessionResult{ClientID: in.ClientID, Status: string(InvalidSession)}, false, nil
+		return SyncSessionResult{ClientID: in.ClientID, Status: string(InvalidSession)}, nil, nil
 	}
 	status, receipt, err := inSavepointReceipt(ctx, tx, func(sp pgx.Tx) (SessionReceipt, error) {
 		return applyFocus(ctx, sp, ownerIntID, session)
 	})
 	if err != nil {
-		return SyncSessionResult{}, false, err
+		return SyncSessionResult{}, nil, err
 	}
-	return SyncSessionResult{ClientID: in.ClientID, ServerID: receipt.ServerID, Status: status}, receipt.Inserted, nil
+	result := SyncSessionResult{ClientID: in.ClientID, ServerID: receipt.ServerID, Status: status}
+	if !receipt.Inserted {
+		return result, nil, nil
+	}
+	return result, &savedSession{receipt.Category, session.CompletionReason == "finish_early", session.focused()}, nil
 }
 
 func applyOneFeedback(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncFeedback) (string, error) {

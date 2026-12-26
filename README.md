@@ -91,8 +91,13 @@ internal/metrics times requests and SQL queries, watches the connection pool and
 | `http.server.request.duration` | route pattern, method, status |
 | `db.client.operation.duration`, `db.client.operation.errors` | query name, operation type |
 | `pgxpool.*`, `go.*` | none that identify anyone |
+| `lockin.signups`, `lockin.focus` (seconds) | none |
+| `lockin.sessions` | `result`: `completed` or `ended_early` |
+| `lockin.category.sessions` | `category`: its `key_word` |
 
 A query takes its name from a leading `-- name: some_name` comment, so give each new query one. Never put IDs, names, emails, IP addresses or SQL text in a label: they are private, and every different value is a new series.
+
+The `lockin.*` counters go up after the transaction commits, so a repeated upload is not counted twice, and they add no queries. Category keywords are the one label with text people typed. Each process reports up to 200 of them and counts the rest as `(other)`; sessions without a category are `(none)`. A crash loses counts that were not sent yet, so use PostgreSQL when a number must be exact.
 
 ## Session history rollout
 

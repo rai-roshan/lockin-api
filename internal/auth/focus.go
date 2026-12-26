@@ -31,6 +31,7 @@ type SessionReceipt struct {
 	ClientID string `json:"clientId"`
 	ServerID int64  `json:"serverId"`
 	Inserted bool   `json:"-"` // true only when this call wrote a new row (not an idempotent replay)
+	Category string `json:"-"` // the category's key when Inserted, or empty without a category
 }
 
 func validSessionMood(mood string) bool {
@@ -89,6 +90,12 @@ func (s FocusSession) valid() bool {
 	return true
 }
 
+// focused is the time spent in the session, breaks left out.
+func (s FocusSession) focused() time.Duration {
+	away, _ := breakTime(s.Breaks, s.StartedAt, s.EndedAt)
+	return s.EndedAt.Sub(s.StartedAt) - away
+}
+
 func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusSession) (SessionReceipt, error) {
 	var receipt SessionReceipt
 	session.StartedAt = session.StartedAt.UTC()
@@ -119,16 +126,23 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		return receipt, SessionConflict
 	}
 
+	var category string
 	if session.CategoryID != nil {
-		var owned bool
+		var key *string
+		var name string
 		err = tx.QueryRow(ctx, `-- name: focus_category
-		SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND id=$2)`,
-			ownerIntID, *session.CategoryID).Scan(&owned)
+		SELECT key_word,name FROM focus_categories WHERE owner_int_id=$1 AND id=$2`,
+			ownerIntID, *session.CategoryID).Scan(&key, &name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return receipt, InvalidSession
+		}
 		if err != nil {
 			return receipt, err
 		}
-		if !owned {
-			return receipt, InvalidSession
+		if key != nil {
+			category = *key
+		} else { // from before the key_word backfill
+			category = categoryKey(name)
 		}
 	}
 
@@ -156,7 +170,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		}
 	}
 
-	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID, Inserted: true}, nil
+	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID, Inserted: true, Category: category}, nil
 }
 
 func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {

@@ -133,6 +133,11 @@ func main() {
 	keys := oidc.NewRemoteKeySet(client, "https://www.googleapis.com/oauth2/v3/certs")
 	verifier := oidc.NewVerifier("https://accounts.google.com", keys, &oidc.Config{ClientID: required("GOOGLE_AUDIENCE"), SupportedSigningAlgs: []string{"RS256"}})
 	s := auth.New(db, verifier, auth.NewPostgresSessions(db, sessionLifetime), renewWindow)
+	product, e := metrics.NewProduct(meters)
+	if e != nil {
+		log.Fatal("cannot count product metrics: ", e)
+	}
+	s.CountProduct(product)
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
