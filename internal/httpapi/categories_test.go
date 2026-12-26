@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,15 +85,15 @@ func newCategoryHarness(t *testing.T) categoryHarness {
 	return categoryHarness{db, svc, login, call, expect}
 }
 
+func categoryPath(id int64) string { return fmt.Sprintf("/v1/focus-categories/%d", id) }
+
 func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	h := newCategoryHarness(t)
 	ctx, svc, call, expect := context.Background(), h.svc, h.call, h.expect
 	ownerID, owner := h.login()
 	otherID, other := h.login()
 	const collection = "/v1/focus-categories"
-	categoryID := uuid.New()
-	resource := collection + "/" + categoryID.String()
-	body := map[string]string{"id": categoryID.String(), "name": " Reading "}
+	body := map[string]string{"name": " Reading "}
 	results := make(chan *httptest.ResponseRecorder, 2)
 	for i := 0; i < 2; i++ {
 		go func() { results <- call(http.MethodPost, collection, owner, body) }()
@@ -105,6 +106,16 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	expect(second, 200, "")
 	if first.Body.String() != second.Body.String() {
 		t.Fatal("creation retry changed the resource")
+	}
+	var made auth.FocusCategory
+	if err := json.Unmarshal(first.Body.Bytes(), &made); err != nil || made.ID <= 0 {
+		t.Fatalf("the server did not assign a number ID: %s", first.Body)
+	}
+	categoryID := made.ID
+	resource := categoryPath(categoryID)
+	expect(call(http.MethodPost, collection, owner, map[string]any{"id": 7, "name": "Chosen ID"}), 422, "INVALID_CATEGORY")
+	for _, bad := range []string{uuid.NewString(), "abc"} {
+		expect(call(http.MethodPatch, collection+"/"+bad, owner, map[string]string{"name": "Bad ID"}), 422, "INVALID_CATEGORY")
 	}
 	expect(call(http.MethodPatch, resource, other, map[string]string{"name": "Other"}), 404, "CATEGORY_NOT_FOUND")
 	expect(call(http.MethodPatch, resource, owner, map[string]string{"name": "  "}), 422, "INVALID_CATEGORY")
@@ -202,17 +213,17 @@ func TestFocusCategoryColors(t *testing.T) {
 		return c
 	}
 
-	plainID := uuid.NewString()
-	plain := call(http.MethodPost, collection, owner, map[string]string{"id": plainID, "name": "Plain"})
+	plain := call(http.MethodPost, collection, owner, map[string]string{"name": "Plain"})
 	expect(plain, 201, "")
+	plainID := decodeCategory(plain).ID
 	if c := decodeCategory(plain); c.Color != "blue" {
 		t.Fatalf("default colour = %q, want blue", c.Color)
 	}
 
-	tealID := uuid.NewString()
-	tealBody := map[string]string{"id": tealID, "name": "Study", "color": "teal"}
+	tealBody := map[string]string{"name": "Study", "color": "teal"}
 	teal := call(http.MethodPost, collection, owner, tealBody)
 	expect(teal, 201, "")
+	tealID := decodeCategory(teal).ID
 	if c := decodeCategory(teal); c.Color != "teal" {
 		t.Fatalf("created colour = %q, want teal", c.Color)
 	}
@@ -221,12 +232,11 @@ func TestFocusCategoryColors(t *testing.T) {
 	if retry.Body.String() != teal.Body.String() {
 		t.Fatal("same-colour retry changed the resource")
 	}
-	expect(call(http.MethodPost, collection, owner, map[string]string{"id": tealID, "name": "Another name"}), 409, "CATEGORY_CONFLICT")
 
 	for _, bad := range []any{"magenta", "Blue", "#324FC0", 3} {
-		expect(call(http.MethodPost, collection, owner, map[string]any{"id": uuid.NewString(), "name": "Bad", "color": bad}), 422, "INVALID_CATEGORY")
+		expect(call(http.MethodPost, collection, owner, map[string]any{"name": "Bad", "color": bad}), 422, "INVALID_CATEGORY")
 	}
-	resource := collection + "/" + tealID
+	resource := categoryPath(tealID)
 	for _, bad := range []any{"magenta", ""} {
 		expect(call(http.MethodPatch, resource, owner, map[string]any{"color": bad}), 422, "INVALID_CATEGORY")
 	}
@@ -264,12 +274,12 @@ func TestFocusCategoryColors(t *testing.T) {
 	}
 
 	// Rows written with the new schema still read correctly.
-	legacyID := uuid.New()
+	var legacyID int64
 	var ownerIntID int64
 	if err := h.db.QueryRow(ctx, "SELECT int_id FROM users WHERE id=$1", ownerID).Scan(&ownerIntID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.db.Exec(ctx, "INSERT INTO focus_categories(owner_int_id,id,name) VALUES($1,$2,'Legacy')", ownerIntID, legacyID); err != nil {
+	if err := h.db.QueryRow(ctx, "INSERT INTO focus_categories(owner_int_id,name) VALUES($1,'Legacy') RETURNING server_id", ownerIntID).Scan(&legacyID); err != nil {
 		t.Fatal(err)
 	}
 	var listedCats struct{ Categories []auth.FocusCategory }
@@ -277,17 +287,17 @@ func TestFocusCategoryColors(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listedCats) != nil {
 		t.Fatalf("list: %s", w.Body)
 	}
-	colours := map[string]string{}
+	colours := map[int64]string{}
 	for _, cat := range listedCats.Categories {
-		colours[cat.ID.String()] = cat.Color
+		colours[cat.ID] = cat.Color
 	}
-	want := map[string]string{plainID: "blue", tealID: "green", legacyID.String(): "blue"}
+	want := map[int64]string{plainID: "blue", tealID: "green", legacyID: "blue"}
 	for id, colour := range want {
 		if colours[id] != colour {
-			t.Fatalf("category %s colour = %q, want %q (list %s)", id, colours[id], colour, w.Body)
+			t.Fatalf("category %d colour = %q, want %q (list %s)", id, colours[id], colour, w.Body)
 		}
 	}
-	if _, err := h.db.Exec(ctx, "UPDATE focus_categories SET color='magenta' WHERE owner_int_id=$1 AND id=$2", ownerIntID, legacyID); err == nil {
+	if _, err := h.db.Exec(ctx, "UPDATE focus_categories SET color='magenta' WHERE owner_int_id=$1 AND server_id=$2", ownerIntID, legacyID); err == nil {
 		t.Fatal("database accepted an unknown colour")
 	}
 }
@@ -310,7 +320,7 @@ func TestFocusCategoryKeys(t *testing.T) {
 	}
 	add := func(token, name, color string, status int) auth.FocusCategory {
 		t.Helper()
-		body := map[string]string{"id": uuid.NewString(), "name": name}
+		body := map[string]string{"name": name}
 		if color != "" {
 			body["color"] = color
 		}
@@ -319,7 +329,7 @@ func TestFocusCategoryKeys(t *testing.T) {
 	key := func(c auth.FocusCategory) string {
 		t.Helper()
 		var key string
-		if err := h.db.QueryRow(ctx, "SELECT key_word FROM focus_categories WHERE id=$1", c.ID).Scan(&key); err != nil {
+		if err := h.db.QueryRow(ctx, "SELECT key_word FROM focus_categories WHERE server_id=$1", c.ID).Scan(&key); err != nil {
 			t.Fatal(err)
 		}
 		return key
@@ -350,7 +360,7 @@ func TestFocusCategoryKeys(t *testing.T) {
 	}
 
 	// A rename moves the key, which frees the old name and refuses a taken one.
-	deepPath := collection + "/" + deep.ID.String()
+	deepPath := categoryPath(deep.ID)
 	if c := save(http.MethodPatch, deepPath, owner, map[string]string{"name": "Study"}, 200); key(c) != "study" {
 		t.Fatalf("key after rename: %q", key(c))
 	}
@@ -358,7 +368,7 @@ func TestFocusCategoryKeys(t *testing.T) {
 		t.Fatalf("key after recolour: %q", key(c))
 	}
 	again := add(owner, "Deep Work", "blue", 201)
-	againPath := collection + "/" + again.ID.String()
+	againPath := categoryPath(again.ID)
 	expect(call(http.MethodPatch, againPath, owner, map[string]string{"name": "STUDY"}), 409, "CATEGORY_CONFLICT")
 	save(http.MethodPatch, againPath, owner, map[string]string{"name": "DEEP work"}, 200)
 
@@ -375,7 +385,7 @@ func TestFocusCategoryKeys(t *testing.T) {
 	results := make(chan *httptest.ResponseRecorder, 2)
 	for _, name := range []string{"Music", "music"} {
 		go func() {
-			results <- call(http.MethodPost, collection, owner, map[string]string{"id": uuid.NewString(), "name": name})
+			results <- call(http.MethodPost, collection, owner, map[string]string{"name": name})
 		}()
 	}
 	if a, b := <-results, <-results; a.Code+b.Code != 401 || (a.Code != 200 && a.Code != 201) {

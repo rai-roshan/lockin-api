@@ -24,7 +24,7 @@ type SyncRequest struct {
 type SyncSession struct {
 	ClientID         string       `json:"clientId"`
 	Name             string       `json:"name"`
-	CategoryID       *uuid.UUID   `json:"categoryId,omitempty"`
+	CategoryID       *int64       `json:"categoryId,omitempty"`
 	StartedAt        time.Time    `json:"startedAt"`
 	EndedAt          time.Time    `json:"endedAt"`
 	DurationSeconds  int64        `json:"durationSeconds"`

@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.16.0"
+  "version": "0.17.0"
  },
  "paths": {
   "/health": {
@@ -381,8 +381,9 @@
               ]
              },
              "categoryId": {
-              "type": "string",
-              "format": "uuid",
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
               "nullable": true
              },
              "mood": {
@@ -515,7 +516,7 @@
         "example": {
          "categories": [
           {
-           "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+           "id": 42,
            "name": "Reading",
            "color": "teal",
            "createdAt": "2026-12-15T09:00:00Z",
@@ -580,7 +581,7 @@
    },
    "post": {
     "operationId": "CreateFocusCategory",
-    "description": "Names that differ only in case or spacing are the same category within an account. If one already exists, including an archived one, it takes the sent name and colour, is restored if archived, and is returned with its own ID, which can differ from the one sent. Without a colour, an existing category keeps its colour and a new one is blue. Repeating a request is safe.",
+    "description": "Names that differ only in case or spacing are the same category within an account. If one already exists, including an archived one, it takes the sent name and colour, is restored if archived, and is returned with the ID it had. The server assigns the ID of a new one. Without a colour, an existing category keeps its colour and a new one is blue. Repeating a request is safe.",
     "security": [
      {
       "bearer": []
@@ -594,10 +595,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-         "id": {
-          "type": "string",
-          "format": "uuid"
-         },
          "name": {
           "type": "string",
           "minLength": 1,
@@ -608,12 +605,10 @@
          }
         },
         "required": [
-         "id",
          "name"
         ]
        },
        "example": {
-        "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
         "name": "Reading",
         "color": "teal"
        }
@@ -629,7 +624,7 @@
          "$ref": "#/components/schemas/FocusCategory"
         },
         "example": {
-         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "id": 42,
          "name": "Reading",
          "color": "teal",
          "createdAt": "2026-12-15T09:00:00Z",
@@ -647,7 +642,7 @@
          "$ref": "#/components/schemas/FocusCategory"
         },
         "example": {
-         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "id": 42,
          "name": "Reading",
          "color": "teal",
          "createdAt": "2026-12-15T09:00:00Z",
@@ -734,8 +729,9 @@
       "in": "path",
       "required": true,
       "schema": {
-       "type": "string",
-       "format": "uuid"
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
       }
      }
     ],
@@ -807,7 +803,7 @@
          "$ref": "#/components/schemas/FocusCategory"
         },
         "example": {
-         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "id": 42,
          "name": "Reading",
          "color": "teal",
          "createdAt": "2026-12-15T09:00:00Z",
@@ -1319,8 +1315,9 @@
     "additionalProperties": false,
     "properties": {
      "id": {
-      "type": "string",
-      "format": "uuid"
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1
      },
      "name": {
       "type": "string",
@@ -1438,8 +1435,9 @@
       "maxLength": 1024
      },
      "categoryId": {
-      "type": "string",
-      "format": "uuid"
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1
      },
      "startedAt": {
       "type": "string",

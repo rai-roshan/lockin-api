@@ -2,8 +2,7 @@ package httpapi
 
 import (
 	"net/http"
-
-	"github.com/google/uuid"
+	"strconv"
 
 	"lockin-api/internal/auth"
 	"lockin-api/internal/ratelimit"
@@ -22,21 +21,20 @@ func registerCategoryRoutes(m *http.ServeMux, s *auth.Service, limit ratelimit.L
 	})))
 	m.HandleFunc("POST /v1/focus-categories", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
 		var body struct {
-			ID    uuid.UUID `json:"id"`
-			Name  string    `json:"name"`
-			Color string    `json:"color"`
+			Name  string `json:"name"`
+			Color string `json:"color"`
 		}
 		if decode(r, &body) != nil {
 			return nil, auth.InvalidCategory
 		}
-		category, inserted, err := s.CreateFocusCategory(r.Context(), userID, body.ID, body.Name, body.Color)
+		category, inserted, err := s.CreateFocusCategory(r.Context(), userID, body.Name, body.Color)
 		if inserted && err == nil {
 			return created{category}, nil
 		}
 		return category, err
 	})))
 	m.HandleFunc("PATCH /v1/focus-categories/{categoryId}", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
-		id, err := uuid.Parse(r.PathValue("categoryId"))
+		id, err := strconv.ParseInt(r.PathValue("categoryId"), 10, 64)
 		var body struct {
 			Name     *string `json:"name"`
 			Color    *string `json:"color"`

@@ -73,7 +73,7 @@ func backfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) {
 		if c.Duplicate {
 			note += " [DUPLICATE]"
 		}
-		fmt.Printf("user %d  %s  %q -> %s%s\n", c.OwnerIntID, c.ID, c.Name, c.Key, note)
+		fmt.Printf("user %d  category %d  %q -> %s%s\n", c.OwnerIntID, c.ID, c.Name, c.Key, note)
 	}
 	if err != nil {
 		log.Fatal("category key backfill failed: ", err)
