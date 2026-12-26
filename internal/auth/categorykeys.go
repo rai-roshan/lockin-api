@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/text/unicode/norm"
@@ -21,7 +20,7 @@ func categoryKey(name string) string {
 // CategoryKeyRow is one category as the backfill sees it.
 type CategoryKeyRow struct {
 	OwnerIntID int64
-	ID         uuid.UUID
+	ID         int64
 	Name       string
 	Archived   bool
 	Key        string
@@ -31,7 +30,7 @@ type CategoryKeyRow struct {
 
 // BackfillCategoryKeys brings every stored key in line with categoryKey and returns all categories.
 // It is safe to repeat. If any key would be duplicated it writes nothing and returns an error with
-// the rows. A dry run never writes, and also works before migration 014 has added the column.
+// the rows. A dry run never writes. It needs migration 016.
 func BackfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) ([]CategoryKeyRow, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -43,9 +42,8 @@ func BackfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) ([
 			return nil, err
 		}
 	}
-	// Through to_jsonb, a missing key_word column reads as NULL.
-	rows, err := tx.Query(ctx, `SELECT owner_int_id,id,name,archived_at IS NOT NULL,to_jsonb(c)->>'key_word'
-		FROM focus_categories c ORDER BY owner_int_id,created_at,id`)
+	rows, err := tx.Query(ctx, `SELECT owner_int_id,server_id,name,archived_at IS NOT NULL,key_word
+		FROM focus_categories ORDER BY owner_int_id,created_at,server_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -85,12 +83,12 @@ func BackfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) ([
 	batch := &pgx.Batch{}
 	for _, c := range categories {
 		if c.Changed {
-			batch.Queue("UPDATE focus_categories SET key_word=NULL WHERE owner_int_id=$1 AND id=$2", c.OwnerIntID, c.ID)
+			batch.Queue("UPDATE focus_categories SET key_word=NULL WHERE owner_int_id=$1 AND server_id=$2", c.OwnerIntID, c.ID)
 		}
 	}
 	for _, c := range categories {
 		if c.Changed {
-			batch.Queue("UPDATE focus_categories SET key_word=$3 WHERE owner_int_id=$1 AND id=$2", c.OwnerIntID, c.ID, c.Key)
+			batch.Queue("UPDATE focus_categories SET key_word=$3 WHERE owner_int_id=$1 AND server_id=$2", c.OwnerIntID, c.ID, c.Key)
 		}
 	}
 	if err = tx.SendBatch(ctx, batch).Close(); err != nil {

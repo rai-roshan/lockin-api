@@ -59,17 +59,15 @@ func TestBackfillCategoryKeys(t *testing.T) {
 		must(err)
 	}
 
-	// Go back to the schema that production has before this release, with two users' categories.
-	exec("ALTER TABLE focus_categories DROP COLUMN key_word")
-	exec("DELETE FROM schema_versions WHERE version=14")
+	// Two users' categories without keys, as migration 014 left them.
 	owners := make([]int64, 2)
 	for i := range owners {
 		must(db.QueryRow(ctx, "INSERT INTO users(id) VALUES($1) RETURNING int_id", uuid.New()).Scan(&owners[i]))
 	}
-	add := func(owner int64, name string, archived bool) uuid.UUID {
+	add := func(owner int64, name string, archived bool) int64 {
 		t.Helper()
-		id := uuid.New()
-		exec("INSERT INTO focus_categories(owner_int_id,id,name,archived_at) VALUES($1,$2,$3,CASE WHEN $4 THEN now() END)", owner, id, name, archived)
+		var id int64
+		must(db.QueryRow(ctx, "INSERT INTO focus_categories(owner_int_id,name,archived_at) VALUES($1,$2,CASE WHEN $3 THEN now() END) RETURNING server_id", owner, name, archived).Scan(&id))
 		return id
 	}
 	deep := add(owners[0], "Deep Work", false)
@@ -90,31 +88,29 @@ func TestBackfillCategoryKeys(t *testing.T) {
 			t.Fatalf("%d keys out of date, want %d: %+v", changed, wantChanged, rows)
 		}
 	}
-	expectKeys := func(want map[uuid.UUID]string) {
+	expectKeys := func(want map[int64]string) {
 		t.Helper()
 		for id, key := range want {
 			var got *string
-			must(db.QueryRow(ctx, "SELECT key_word FROM focus_categories WHERE id=$1", id).Scan(&got))
+			must(db.QueryRow(ctx, "SELECT key_word FROM focus_categories WHERE server_id=$1", id).Scan(&got))
 			if (got == nil && key != "") || (got != nil && *got != key) {
-				t.Fatalf("category %s has key %v, want %q", id, got, key)
+				t.Fatalf("category %d has key %v, want %q", id, got, key)
 			}
 		}
 	}
 
-	backfill(true, 3) // the column doesn't exist yet
-	must(Migrate(ctx, db))
 	backfill(true, 3)
-	expectKeys(map[uuid.UUID]string{deep: "", run: "", other: ""})
+	expectKeys(map[int64]string{deep: "", run: "", other: ""})
 	backfill(false, 3)
-	expectKeys(map[uuid.UUID]string{deep: "deep_work", run: "🏃_run", other: "deep_work"})
+	expectKeys(map[int64]string{deep: "deep_work", run: "🏃_run", other: "deep_work"})
 	backfill(false, 0)
 
 	// The previous API version renames without touching keys, so two keys can end up swapped.
-	exec("UPDATE focus_categories SET name='Swap' WHERE id=$1", deep)
-	exec("UPDATE focus_categories SET name='Deep Work' WHERE id=$1", run)
-	exec("UPDATE focus_categories SET name='🏃 Run' WHERE id=$1", deep)
+	exec("UPDATE focus_categories SET name='Swap' WHERE server_id=$1", deep)
+	exec("UPDATE focus_categories SET name='Deep Work' WHERE server_id=$1", run)
+	exec("UPDATE focus_categories SET name='🏃 Run' WHERE server_id=$1", deep)
 	backfill(false, 2)
-	expectKeys(map[uuid.UUID]string{deep: "🏃_run", run: "deep_work"})
+	expectKeys(map[int64]string{deep: "🏃_run", run: "deep_work"})
 
 	// A duplicate, here with an archived category, stops the whole run.
 	duplicate := add(owners[0], "deep  work", false)
@@ -124,7 +120,7 @@ func TestBackfillCategoryKeys(t *testing.T) {
 		if err == nil {
 			t.Fatal("duplicate keys were accepted")
 		}
-		marked := map[uuid.UUID]bool{}
+		marked := map[int64]bool{}
 		for _, row := range rows {
 			if row.Duplicate {
 				marked[row.ID] = true
@@ -134,5 +130,5 @@ func TestBackfillCategoryKeys(t *testing.T) {
 			t.Fatalf("wrong duplicates reported: %+v", rows)
 		}
 	}
-	expectKeys(map[uuid.UUID]string{duplicate: "", fresh: "", run: "deep_work"})
+	expectKeys(map[int64]string{duplicate: "", fresh: "", run: "deep_work"})
 }

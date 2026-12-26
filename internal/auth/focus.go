@@ -17,7 +17,7 @@ const SessionConflict Fault = "SESSION_CONFLICT"
 type FocusSession struct {
 	ClientID         uuid.UUID    `json:"clientId"`
 	Name             string       `json:"name"`
-	CategoryID       *uuid.UUID   `json:"categoryId,omitempty"`
+	CategoryID       *int64       `json:"categoryId,omitempty"`
 	StartedAt        time.Time    `json:"startedAt"`
 	EndedAt          time.Time    `json:"endedAt"`
 	DurationSeconds  int64        `json:"durationSeconds"`
@@ -45,7 +45,7 @@ func (s FocusSession) valid() bool {
 	if name == "" || utf8.RuneCountInString(name) > 1024 || strings.ContainsRune(name, 0) {
 		return false
 	}
-	if s.CategoryID != nil && *s.CategoryID == uuid.Nil {
+	if s.CategoryID != nil && *s.CategoryID <= 0 {
 		return false
 	}
 	if s.DurationSeconds <= 0 || s.DurationSeconds > 86400 || s.DurationSeconds%60 != 0 {
@@ -124,7 +124,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 	if session.CategoryID != nil {
 		var owned bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND id=$2)",
+		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2)",
 			ownerIntID, *session.CategoryID).Scan(&owned)
 		if err != nil {
 			return receipt, err
@@ -135,7 +135,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	}
 
 	var serverID int64
-	err = tx.QueryRow(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_id)
+	err = tx.QueryRow(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_server_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING server_id`,
 		ownerIntID, session.ClientID, strings.TrimSpace(session.Name), session.StartedAt, session.EndedAt,
 		session.DurationSeconds, session.CompletionReason, session.CategoryID).Scan(&serverID)

@@ -100,19 +100,25 @@ before an app that sends breaks, because older servers refuse the whole upload.
 ## Focus categories
 
 Use the authenticated category collection to list or create a category. Use
-`PATCH /v1/focus-categories/{categoryId}` to rename or archive it. The iPhone
-includes the category ID and its start-time name snapshot on `create_start`.
-Legacy uploads can omit the ID. Migration 006 adds the category foreign key
-without rewriting session names, event IDs, or retry fingerprints. Deploy the
-API and migration before releasing the category picker.
+`PATCH /v1/focus-categories/{categoryId}` to rename or archive it. The database gives
+each new category an auto-increment number ID, and a request that sends one is refused.
+Sessions carry the category ID and their own name, so renaming a category leaves past
+sessions alone. A session can omit the ID.
+
+Migration 016 replaces the UUIDs that the app used to send. It numbers the categories,
+moves the sessions over and drops the UUID columns in one transaction. Only a backup
+brings the UUIDs back, so run `just backup-production` before deploying it. It breaks app
+versions made for OpenAPI 0.16.0 and earlier: they can't load categories or history, or
+upload sessions with a category, until they are updated.
 
 Each category has a `key_word`, computed by `categoryKey` from its name: lowercase,
 with runs of spaces as one `_`. It is unique per user, archived categories included,
 and isn't returned by the API. Creating a category whose key exists updates that
-category's name and colour, restores it if archived, and returns it with its own ID.
+category's name and colour, restores it if archived, and returns it with the ID it had,
+so repeating a request is safe.
 Renaming onto another category's key is refused with `CATEGORY_CONFLICT`.
 
 Migration 014 adds the column empty. `just backfill-categories --dry-run` shows the
-production keys and any duplicates; `just backfill-categories` applies the migration
-and fills the keys in. Run it before deploying this version, again right after, and
-whenever `categoryKey` changes. It is safe to repeat.
+production keys and any duplicates without changing anything, and needs migration 016.
+`just backfill-categories` applies the migrations and fills the keys in. Run it whenever
+`categoryKey` changes. It is safe to repeat.
