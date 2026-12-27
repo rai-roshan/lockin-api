@@ -17,7 +17,7 @@ const SessionConflict Fault = "SESSION_CONFLICT"
 type FocusSession struct {
 	ClientID         uuid.UUID    `json:"clientId"`
 	Name             string       `json:"name"`
-	CategoryID       *uuid.UUID   `json:"categoryId,omitempty"`
+	CategoryID       *int64       `json:"categoryId,omitempty"`
 	StartedAt        time.Time    `json:"startedAt"`
 	EndedAt          time.Time    `json:"endedAt"`
 	DurationSeconds  int64        `json:"durationSeconds"`
@@ -25,12 +25,19 @@ type FocusSession struct {
 	Mood             *string      `json:"mood,omitempty"`
 	MoodSubmittedAt  *time.Time   `json:"moodSubmittedAt,omitempty"`
 	Breaks           []FocusBreak `json:"breaks,omitempty"`
+	// ExtendedSeconds is focus time after the planned end, until the person finished the session.
+	ExtendedSeconds int64 `json:"extendedSeconds,omitempty"`
 }
 
 type SessionReceipt struct {
 	ClientID string `json:"clientId"`
 	ServerID int64  `json:"serverId"`
 	Inserted bool   `json:"-"` // true only when this call wrote a new row (not an idempotent replay)
+}
+
+// plannedEnd is where the planned focus time ran out, and where extra time begins.
+func (s FocusSession) plannedEnd() time.Time {
+	return s.EndedAt.Add(-time.Duration(s.ExtendedSeconds) * time.Second)
 }
 
 func validSessionMood(mood string) bool {
@@ -45,7 +52,7 @@ func (s FocusSession) valid() bool {
 	if name == "" || utf8.RuneCountInString(name) > 1024 || strings.ContainsRune(name, 0) {
 		return false
 	}
-	if s.CategoryID != nil && *s.CategoryID == uuid.Nil {
+	if s.CategoryID != nil && *s.CategoryID <= 0 {
 		return false
 	}
 	if s.DurationSeconds <= 0 || s.DurationSeconds > 86400 || s.DurationSeconds%60 != 0 {
@@ -57,7 +64,11 @@ func (s FocusSession) valid() bool {
 	if s.EndedAt.Sub(s.StartedAt) > maxSessionSpan {
 		return false
 	}
-	away, ok := breakTime(s.Breaks, s.StartedAt, s.EndedAt)
+	if s.ExtendedSeconds < 0 || s.ExtendedSeconds > int64(maxSessionSpan/time.Second) {
+		return false
+	}
+	// Breaks belong to the planned time, so none may reach into the extra time.
+	away, ok := breakTime(s.Breaks, s.StartedAt, s.plannedEnd())
 	if !ok {
 		return false
 	}
@@ -65,11 +76,11 @@ func (s FocusSession) valid() bool {
 	deadline := s.StartedAt.Add(time.Duration(s.DurationSeconds)*time.Second + away)
 	switch s.CompletionReason {
 	case "end":
-		if !s.EndedAt.Equal(deadline) {
+		if !s.plannedEnd().Equal(deadline) {
 			return false
 		}
 	case "finish_early":
-		if s.EndedAt.Before(s.StartedAt) || !s.EndedAt.Before(deadline) {
+		if s.ExtendedSeconds != 0 || s.EndedAt.Before(s.StartedAt) || !s.EndedAt.Before(deadline) {
 			return false
 		}
 	default:
@@ -99,6 +110,11 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
 		ownerIntID, session.ClientID).Scan(&existingServerID)
 	if err == nil {
+		// The first upload's reply can be lost, and the answer picked before the retry. Save it now:
+		// the app deletes its copy once this session is "ok".
+		if err = saveMood(ctx, tx, existingServerID, session); err != nil {
+			return receipt, err
+		}
 		return SessionReceipt{ClientID: session.ClientID.String(), ServerID: existingServerID}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -121,8 +137,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 	if session.CategoryID != nil {
 		var owned bool
-		err = tx.QueryRow(ctx, `-- name: focus_category
-		SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND id=$2)`,
+		err = tx.QueryRow(ctx, "-- name: focus_category\nSELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2)",
 			ownerIntID, *session.CategoryID).Scan(&owned)
 		if err != nil {
 			return receipt, err
@@ -134,7 +149,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 	var serverID int64
 	err = tx.QueryRow(ctx, `-- name: focus_insert
-		INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_id)
+		INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_server_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING server_id`,
 		ownerIntID, session.ClientID, strings.TrimSpace(session.Name), session.StartedAt, session.EndedAt,
 		session.DurationSeconds, session.CompletionReason, session.CategoryID).Scan(&serverID)
@@ -142,21 +157,27 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		return receipt, err
 	}
 
-	if err = saveBreaks(ctx, tx, serverID, session.Breaks); err != nil {
+	if err = saveMetadata(ctx, tx, serverID, session); err != nil {
 		return receipt, err
 	}
 
-	if session.Mood != nil && *session.Mood != "skipped" {
-		submitted := session.MoodSubmittedAt.UTC().Truncate(time.Microsecond)
-		_, err = tx.Exec(ctx, `-- name: focus_mood_insert
-		INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
-			VALUES ($1,$2,$3)`, serverID, *session.Mood, submitted)
-		if err != nil {
-			return receipt, err
-		}
+	if err = saveMood(ctx, tx, serverID, session); err != nil {
+		return receipt, err
 	}
 
 	return SessionReceipt{ClientID: session.ClientID.String(), ServerID: serverID, Inserted: true}, nil
+}
+
+// saveMood stores the answer sent with a session, if there is one. The first stored answer stands.
+func saveMood(ctx context.Context, tx pgx.Tx, serverID int64, session FocusSession) error {
+	if session.Mood == nil || *session.Mood == "skipped" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `-- name: focus_mood_insert
+		INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+		VALUES ($1,$2,$3) ON CONFLICT (session_server_id) DO NOTHING`,
+		serverID, *session.Mood, session.MoodSubmittedAt.UTC().Truncate(time.Microsecond))
+	return err
 }
 
 func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {

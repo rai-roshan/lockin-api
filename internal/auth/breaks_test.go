@@ -7,6 +7,41 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestSessionWithExtraTimeIsValid(t *testing.T) {
+	start := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	rest := func(after, seconds int) FocusBreak {
+		return FocusBreak{Type: "break", StartedAt: start.Add(time.Duration(after) * time.Second), DurationSeconds: int64(seconds)}
+	}
+	for _, c := range []struct {
+		name     string
+		reason   string
+		length   int // seconds from start to end, for 600 planned seconds
+		extended int64
+		breaks   []FocusBreak
+		want     bool
+	}{
+		{"extra time moves the end", "end", 1000, 400, nil, true},
+		{"one second", "end", 601, 1, nil, true},
+		{"end without the extra time", "end", 600, 400, nil, false},
+		{"end past the extra time", "end", 1100, 400, nil, false},
+		{"with a break", "end", 1300, 400, []FocusBreak{rest(60, 300)}, true},
+		{"break up to the planned end", "end", 1300, 400, []FocusBreak{rest(600, 300)}, true},
+		{"break into the extra time", "end", 1300, 400, []FocusBreak{rest(700, 300)}, false},
+		{"finish early", "finish_early", 500, 100, nil, false},
+		{"negative", "end", 500, -100, nil, false},
+		{"up to two days", "end", 172800, 172200, nil, true},
+		{"longer than two days", "end", 172801, 172201, nil, false},
+		{"overflowing", "end", 600, 1 << 62, nil, false},
+	} {
+		session := FocusSession{ClientID: uuid.New(), Name: "Focus", StartedAt: start,
+			EndedAt: start.Add(time.Duration(c.length) * time.Second), DurationSeconds: 600,
+			CompletionReason: c.reason, Breaks: c.breaks, ExtendedSeconds: c.extended}
+		if got := session.valid(); got != c.want {
+			t.Errorf("%s: valid = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestSessionWithBreaksIsValid(t *testing.T) {
 	start := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	rest := func(after, seconds int) FocusBreak {

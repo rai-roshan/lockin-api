@@ -159,6 +159,23 @@ func TestSync(t *testing.T) {
 		t.Fatalf("write-once not enforced: %v", out)
 	}
 
+	// The first upload's reply was lost and the answer was picked before the retry: the retry
+	// carries it on a session that is already stored, and must still save it. The first one stands.
+	late := uuid.NewString()
+	lateSession := session(late, start.Add(time.Hour))
+	call(map[string]any{"sessions": []any{lateSession}}, 200)
+	for _, mood := range []string{"skipped", "good", "great"} {
+		lateSession["mood"] = mood
+		lateSession["moodSubmittedAt"] = start.Add(71 * time.Minute).Format(time.RFC3339)
+		if out := call(map[string]any{"sessions": []any{lateSession}}, 200); statuses(out["sessions"], "clientId")[late] != "ok" {
+			t.Fatalf("retry with a mood: %v", out)
+		}
+	}
+	if err := db.QueryRow(ctx, `SELECT f.mood FROM focus_session_feedback f
+		JOIN focus_sessions s ON s.server_id=f.session_server_id WHERE s.client_id=$1`, late).Scan(&moodOnServer); err != nil || moodOnServer != "good" {
+		t.Fatalf("mood on a retried session: %q %v", moodOnServer, err)
+	}
+
 	// Receipts include server_id.
 	for _, s := range out["sessions"].([]any) {
 		row := s.(map[string]any)

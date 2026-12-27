@@ -17,9 +17,11 @@ type FocusSummary struct {
 	End        time.Time    `json:"endedAt"`
 	Duration   int          `json:"durationSeconds"`
 	Reason     string       `json:"completionReason"`
-	CategoryID *uuid.UUID   `json:"categoryId"`
+	CategoryID *int64       `json:"categoryId"`
 	Mood       *string      `json:"mood,omitempty"`
 	Breaks     []FocusBreak `json:"breaks,omitempty"`
+	// ExtendedSeconds is focus time after the planned end. End includes it.
+	ExtendedSeconds int64 `json:"extendedSeconds,omitempty"`
 }
 
 type FocusPage struct {
@@ -58,7 +60,7 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 	}
 	rows, err := s.db.Query(ctx, `-- name: history_page
         SELECT f.server_id,f.client_id,f.name,f.started_at,f.ended_at,f.duration_seconds,
-               f.completion_reason, f.category_id, fb.mood
+               f.completion_reason, f.category_server_id, fb.mood
         FROM focus_sessions f
         LEFT JOIN focus_session_feedback fb ON fb.session_server_id=f.server_id
         WHERE f.owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND f.started_at<$3 AND f.started_at>=($2::timestamptz - $7::interval) AND
@@ -91,5 +93,5 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
-	return page, s.addBreaks(ctx, page.Sessions)
+	return page, s.addMetadata(ctx, page.Sessions)
 }
