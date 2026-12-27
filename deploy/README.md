@@ -132,6 +132,14 @@ Add up the last value of each instance instead:
 sum by (http_route) (last_over_time(http_server_request_duration_seconds_count{job="lockin-api"}[$__range]))
 ```
 
+## Grafana dashboards
+
+`deploy/grafana/api-performance.json` and `deploy/grafana/product.json` are the two dashboards.
+In Grafana: Dashboards > New > Import, upload a file, and pick the Prometheus data source
+(named like `grafanacloud-<stack>-prom`). Set the time range to the last 7 days for the
+per-category chart. Panels that show no data most likely have a different metric name: open
+Explore, search the prefix (`pgxpool_`, `go_`) and edit the panel.
+
 ## One-time Supabase setup
 
 1. Turn off the Data API (Project settings > Data API): the app only connects
