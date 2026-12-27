@@ -20,6 +20,8 @@ type FocusSummary struct {
 	CategoryID *int64       `json:"categoryId"`
 	Mood       *string      `json:"mood,omitempty"`
 	Breaks     []FocusBreak `json:"breaks,omitempty"`
+	// ExtendedSeconds is focus time after the planned end. End includes it.
+	ExtendedSeconds int64 `json:"extendedSeconds,omitempty"`
 }
 
 type FocusPage struct {
@@ -91,5 +93,5 @@ func (s *Service) FocusHistory(ctx context.Context, userID, from, to, cursor str
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
-	return page, s.addBreaks(ctx, page.Sessions)
+	return page, s.addMetadata(ctx, page.Sessions)
 }

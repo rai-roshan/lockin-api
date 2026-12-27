@@ -140,6 +140,37 @@ func TestBreaks(t *testing.T) {
 		t.Fatalf("end that ignores the break: %+v", r)
 	}
 
+	// Extra time is stored once, comes back apart from the breaks, and counts as focus time.
+	extra := day.Add(-2 * 24 * time.Hour)
+	extended := session(extra, 600, rest(extra.Add(time.Minute), 300))
+	extended.EndedAt = extended.EndedAt.Add(17 * time.Minute)
+	extended.ExtendedSeconds = 17 * 60
+	for range 2 {
+		if r := upload(extended); r[0].Status != "ok" {
+			t.Fatalf("session with extra time: %+v", r)
+		}
+	}
+	saved := history(extra, extra.Add(time.Hour))[extended.ClientID]
+	if saved.ExtendedSeconds != 17*60 || saved.Duration != 600 || !saved.End.Equal(extended.EndedAt) ||
+		len(saved.Breaks) != 1 || saved.Breaks[0] != extended.Breaks[0] {
+		t.Fatalf("extra time in history: %+v", saved)
+	}
+	var kind string
+	var from time.Time
+	var seconds int64
+	must(db.QueryRow(ctx, `SELECT m.type,m.start_time,m.duration_seconds FROM focus_session_metadata m
+		JOIN focus_sessions f ON f.server_id=m.focus_session_id WHERE f.client_id=$1 AND m.type<>'break'`,
+		extended.ClientID).Scan(&kind, &from, &seconds))
+	if kind != "extended" || !from.Equal(extra.Add(15*time.Minute)) || seconds != 17*60 {
+		t.Fatalf("stored extra time: %s %s %d", kind, from, seconds)
+	}
+	var stats auth.StatsResult
+	date := extra.Format("2006-01-02")
+	call("GET", "/v1/focus-stats?"+url.Values{"from": {date}, "to": {date}, "tz": {"UTC"}}.Encode(), nil, &stats)
+	if len(stats.Days) != 1 || stats.Days[0].FocusedSeconds != 27*60 {
+		t.Fatalf("extra time in the day's total: %+v", stats.Days)
+	}
+
 	// Breaks can stretch a session past 24 hours; its last hours still show up and still conflict.
 	early := day.Add(-5 * 24 * time.Hour)
 	long := session(early, 86400, rest(early.Add(time.Hour), 4*3600))

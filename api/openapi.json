@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.17.0"
+  "version": "0.18.0"
  },
  "paths": {
   "/health": {
@@ -396,6 +396,12 @@
                "$ref": "#/components/schemas/FocusBreak"
               },
               "description": "Breaks taken, oldest first. Absent when there were none. Time focused is endedAt minus startedAt minus all breaks."
+             },
+             "extendedSeconds": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "description": "Focus time after the planned end, already included in endedAt. Absent when there was none."
              }
             }
            }
@@ -1453,7 +1459,7 @@
       "minimum": 60,
       "maximum": 86400,
       "multipleOf": 60,
-      "description": "Planned focus time, without breaks. With completionReason end, endedAt must equal startedAt plus durationSeconds plus all breaks."
+      "description": "Planned focus time, without breaks. With completionReason end, endedAt must equal startedAt plus durationSeconds plus all breaks plus extendedSeconds."
      },
      "completionReason": {
       "type": "string",
@@ -1482,7 +1488,14 @@
       "items": {
        "$ref": "#/components/schemas/FocusBreak"
       },
-      "description": "Breaks taken, oldest first. They must not overlap and must sit between startedAt and endedAt."
+      "description": "Breaks taken, oldest first. They must not overlap and must sit between startedAt and the planned end, which is endedAt minus extendedSeconds."
+     },
+     "extendedSeconds": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 0,
+      "maximum": 172800,
+      "description": "Focus time after the planned end, until the person finished. Only with completionReason end. Leave it out when there was none."
      }
     },
     "required": [

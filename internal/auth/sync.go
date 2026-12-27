@@ -32,6 +32,7 @@ type SyncSession struct {
 	Mood             *string      `json:"mood,omitempty"`
 	MoodSubmittedAt  *time.Time   `json:"moodSubmittedAt,omitempty"`
 	Breaks           []FocusBreak `json:"breaks,omitempty"`
+	ExtendedSeconds  int64        `json:"extendedSeconds,omitempty"`
 }
 
 type SyncFeedback struct {
@@ -121,6 +122,7 @@ func applyOneSession(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncSe
 		Mood:             in.Mood,
 		MoodSubmittedAt:  in.MoodSubmittedAt,
 		Breaks:           in.Breaks,
+		ExtendedSeconds:  in.ExtendedSeconds,
 	}
 	if err != nil || !session.valid() {
 		return SyncSessionResult{ClientID: in.ClientID, Status: string(InvalidSession)}, false, nil
