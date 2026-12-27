@@ -74,20 +74,20 @@ func TestSyncCountsNewSessionsOnce(t *testing.T) {
 	if _, err := db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner); err != nil {
 		t.Fatal(err)
 	}
-	deep, _, err := svc.CreateFocusCategory(ctx, owner, uuid.New(), "Deep  Work", "")
+	deep, _, err := svc.CreateFocusCategory(ctx, owner, "Deep  Work", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, _, err := svc.CreateFocusCategory(ctx, owner, uuid.New(), "Old One", "")
+	old, _, err := svc.CreateFocusCategory(ctx, owner, "Old One", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, "UPDATE focus_categories SET key_word=NULL WHERE id=$1", old.ID); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE focus_categories SET key_word=NULL WHERE server_id=$1", old.ID); err != nil {
 		t.Fatal(err)
 	}
 
 	start := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Hour)
-	session := func(hour int, category *uuid.UUID, length time.Duration, reason string) auth.SyncSession {
+	session := func(hour int, category *int64, length time.Duration, reason string) auth.SyncSession {
 		begin := start.Add(time.Duration(hour) * time.Hour)
 		return auth.SyncSession{ClientID: uuid.NewString(), Name: "Focus", CategoryID: category, StartedAt: begin,
 			EndedAt: begin.Add(length), DurationSeconds: 600, CompletionReason: reason}
@@ -95,7 +95,7 @@ func TestSyncCountsNewSessionsOnce(t *testing.T) {
 	withBreak := session(0, &deep.ID, 15*time.Minute, "end")
 	withBreak.Breaks = []auth.FocusBreak{{Type: "break", StartedAt: start.Add(time.Minute), DurationSeconds: 300}}
 	early := session(1, &deep.ID, 2*time.Minute, "finish_early")
-	stranger := uuid.New()
+	stranger := int64(999999999)
 	request := auth.SyncRequest{Sessions: []auth.SyncSession{
 		withBreak,
 		early,

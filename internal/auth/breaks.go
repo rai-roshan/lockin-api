@@ -2,12 +2,17 @@ package auth
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-const breakType = "break"
+// Types of rows in focus_session_metadata.
+const (
+	breakType    = "break"
+	extendedType = "extended"
+)
 
 // maxSessionSpan limits a session from start to end, breaks included. History and overlap
 // queries look back this far for sessions that started before their window.
@@ -41,7 +46,18 @@ func breakTime(breaks []FocusBreak, start, end time.Time) (time.Duration, bool) 
 	return total, true
 }
 
-func saveBreaks(ctx context.Context, tx pgx.Tx, sessionID int64, breaks []FocusBreak) error {
+// saveMetadata stores the session's breaks and its extra time. Extra time begins where the planned
+// time ended, breaks included, and runs to the session's end.
+func saveMetadata(ctx context.Context, tx pgx.Tx, sessionID int64, session FocusSession) error {
+	breaks := session.Breaks
+	if session.ExtendedSeconds > 0 {
+		extended := FocusBreak{
+			Type:            extendedType,
+			StartedAt:       session.plannedEnd(),
+			DurationSeconds: session.ExtendedSeconds,
+		}
+		breaks = append(slices.Clone(breaks), extended)
+	}
 	if len(breaks) == 0 {
 		return nil
 	}
@@ -57,8 +73,8 @@ func saveBreaks(ctx context.Context, tx pgx.Tx, sessionID int64, breaks []FocusB
 	return err
 }
 
-// addBreaks fills in the breaks of the given sessions, oldest first.
-func (s *Service) addBreaks(ctx context.Context, sessions []FocusSummary) error {
+// addMetadata fills in the breaks of the given sessions, oldest first, and their extra time.
+func (s *Service) addMetadata(ctx context.Context, sessions []FocusSummary) error {
 	if len(sessions) == 0 {
 		return nil
 	}
@@ -70,7 +86,7 @@ func (s *Service) addBreaks(ctx context.Context, sessions []FocusSummary) error 
 	}
 	rows, err := s.db.Query(ctx, `-- name: breaks_list
 		SELECT focus_session_id,type,start_time,duration_seconds FROM focus_session_metadata
-		WHERE focus_session_id=ANY($1) AND type=$2 ORDER BY focus_session_id,start_time`, ids, breakType)
+		WHERE focus_session_id=ANY($1) ORDER BY focus_session_id,start_time`, ids)
 	if err != nil {
 		return err
 	}
@@ -83,7 +99,11 @@ func (s *Service) addBreaks(ctx context.Context, sessions []FocusSummary) error 
 		}
 		b.StartedAt = b.StartedAt.UTC()
 		session := &sessions[position[id]]
-		session.Breaks = append(session.Breaks, b)
+		if b.Type == extendedType {
+			session.ExtendedSeconds = b.DurationSeconds
+		} else {
+			session.Breaks = append(session.Breaks, b)
+		}
 	}
 	return rows.Err()
 }

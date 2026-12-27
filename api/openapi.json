@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.16.0"
+  "version": "0.18.0"
  },
  "paths": {
   "/health": {
@@ -381,8 +381,9 @@
               ]
              },
              "categoryId": {
-              "type": "string",
-              "format": "uuid",
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
               "nullable": true
              },
              "mood": {
@@ -395,6 +396,12 @@
                "$ref": "#/components/schemas/FocusBreak"
               },
               "description": "Breaks taken, oldest first. Absent when there were none. Time focused is endedAt minus startedAt minus all breaks."
+             },
+             "extendedSeconds": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "description": "Focus time after the planned end, already included in endedAt. Absent when there was none."
              }
             }
            }
@@ -515,7 +522,7 @@
         "example": {
          "categories": [
           {
-           "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+           "id": 42,
            "name": "Reading",
            "color": "teal",
            "createdAt": "2026-12-15T09:00:00Z",
@@ -580,7 +587,7 @@
    },
    "post": {
     "operationId": "CreateFocusCategory",
-    "description": "Names that differ only in case or spacing are the same category within an account. If one already exists, including an archived one, it takes the sent name and colour, is restored if archived, and is returned with its own ID, which can differ from the one sent. Without a colour, an existing category keeps its colour and a new one is blue. Repeating a request is safe.",
+    "description": "Names that differ only in case or spacing are the same category within an account. If one already exists, including an archived one, it takes the sent name and colour, is restored if archived, and is returned with the ID it had. The server assigns the ID of a new one. Without a colour, an existing category keeps its colour and a new one is blue. Repeating a request is safe.",
     "security": [
      {
       "bearer": []
@@ -594,10 +601,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-         "id": {
-          "type": "string",
-          "format": "uuid"
-         },
          "name": {
           "type": "string",
           "minLength": 1,
@@ -608,12 +611,10 @@
          }
         },
         "required": [
-         "id",
          "name"
         ]
        },
        "example": {
-        "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
         "name": "Reading",
         "color": "teal"
        }
@@ -629,7 +630,7 @@
          "$ref": "#/components/schemas/FocusCategory"
         },
         "example": {
-         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "id": 42,
          "name": "Reading",
          "color": "teal",
          "createdAt": "2026-12-15T09:00:00Z",
@@ -647,7 +648,7 @@
          "$ref": "#/components/schemas/FocusCategory"
         },
         "example": {
-         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "id": 42,
          "name": "Reading",
          "color": "teal",
          "createdAt": "2026-12-15T09:00:00Z",
@@ -734,8 +735,9 @@
       "in": "path",
       "required": true,
       "schema": {
-       "type": "string",
-       "format": "uuid"
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
       }
      }
     ],
@@ -807,7 +809,7 @@
          "$ref": "#/components/schemas/FocusCategory"
         },
         "example": {
-         "id": "63ab499e-eb82-4302-8bfd-010590e9485d",
+         "id": 42,
          "name": "Reading",
          "color": "teal",
          "createdAt": "2026-12-15T09:00:00Z",
@@ -1319,8 +1321,9 @@
     "additionalProperties": false,
     "properties": {
      "id": {
-      "type": "string",
-      "format": "uuid"
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1
      },
      "name": {
       "type": "string",
@@ -1438,8 +1441,9 @@
       "maxLength": 1024
      },
      "categoryId": {
-      "type": "string",
-      "format": "uuid"
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1
      },
      "startedAt": {
       "type": "string",
@@ -1455,7 +1459,7 @@
       "minimum": 60,
       "maximum": 86400,
       "multipleOf": 60,
-      "description": "Planned focus time, without breaks. With completionReason end, endedAt must equal startedAt plus durationSeconds plus all breaks."
+      "description": "Planned focus time, without breaks. With completionReason end, endedAt must equal startedAt plus durationSeconds plus all breaks plus extendedSeconds."
      },
      "completionReason": {
       "type": "string",
@@ -1472,7 +1476,7 @@
        "great",
        "skipped"
       ],
-      "description": "Co-submitted mood. 'skipped' means the person declined; it is accepted but not stored."
+      "description": "Co-submitted mood. 'skipped' means the person declined; it is accepted but not stored. If the session is already stored without a mood, this one is saved; an existing mood is kept."
      },
      "moodSubmittedAt": {
       "type": "string",
@@ -1484,7 +1488,14 @@
       "items": {
        "$ref": "#/components/schemas/FocusBreak"
       },
-      "description": "Breaks taken, oldest first. They must not overlap and must sit between startedAt and endedAt."
+      "description": "Breaks taken, oldest first. They must not overlap and must sit between startedAt and the planned end, which is endedAt minus extendedSeconds."
+     },
+     "extendedSeconds": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 0,
+      "maximum": 172800,
+      "description": "Focus time after the planned end, until the person finished. Only with completionReason end. Leave it out when there was none."
      }
     },
     "required": [

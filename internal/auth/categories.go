@@ -8,7 +8,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -20,7 +19,7 @@ const (
 )
 
 type FocusCategory struct {
-	ID         uuid.UUID  `json:"id"`
+	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
 	Color      string     `json:"color"`
 	CreatedAt  time.Time  `json:"createdAt"`
@@ -28,7 +27,7 @@ type FocusCategory struct {
 	ArchivedAt *time.Time `json:"archivedAt"`
 }
 
-const categoryColumns = "id,name,color,created_at,updated_at,archived_at"
+const categoryColumns = "server_id,name,color,created_at,updated_at,archived_at"
 
 func readCategory(row pgx.Row) (FocusCategory, error) {
 	var c FocusCategory
@@ -64,7 +63,7 @@ func (s *Service) ListFocusCategories(ctx context.Context, userID string, includ
 	rows, err := s.db.Query(ctx, `-- name: category_list
 		SELECT `+categoryColumns+`
 		FROM focus_categories WHERE owner_int_id=(SELECT int_id FROM users WHERE id=$1) AND ($2 OR archived_at IS NULL)
-		ORDER BY lower(name),id`, userID, includeArchived)
+		ORDER BY lower(name),server_id`, userID, includeArchived)
 	if err != nil {
 		return nil, err
 	}
@@ -81,11 +80,11 @@ func (s *Service) ListFocusCategories(ctx context.Context, userID string, includ
 }
 
 // CreateFocusCategory adds a category, or updates the owner's category with the same key, restoring it
-// if it was archived. The result can therefore have a different ID from the one sent. An empty color
+// if it was archived. That makes a retry safe, although the ID comes from the database. An empty color
 // keeps the existing category's colour. It reports whether a category was added.
-func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uuid.UUID, name, color string) (FocusCategory, bool, error) {
+func (s *Service) CreateFocusCategory(ctx context.Context, userID, name, color string) (FocusCategory, bool, error) {
 	name, err := categoryName(name)
-	if err != nil || id == uuid.Nil || (color != "" && !categoryColors[color]) {
+	if err != nil || (color != "" && !categoryColors[color]) {
 		return FocusCategory{}, false, InvalidCategory
 	}
 	key := categoryKey(name)
@@ -113,17 +112,16 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID string, id uui
 	if color == "" {
 		color = DefaultCategoryColor
 	}
-	c, err = readCategory(tx.QueryRow(ctx, `-- name: category_insert
-		INSERT INTO focus_categories(owner_int_id,id,name,key_word,color) VALUES($1,$2,$3,$4,$5) RETURNING `+categoryColumns, ownerIntID, id, name, key, color))
+	c, err = readCategory(tx.QueryRow(ctx, "-- name: category_insert\nINSERT INTO focus_categories(owner_int_id,name,key_word,color) VALUES($1,$2,$3,$4) RETURNING "+categoryColumns, ownerIntID, name, key, color))
 	if err != nil {
 		return FocusCategory{}, false, categoryWriteError(err)
 	}
 	return c, true, tx.Commit(ctx)
 }
 
-func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uuid.UUID, name, color *string, archive bool) (FocusCategory, error) {
+func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id int64, name, color *string, archive bool) (FocusCategory, error) {
 	edits := name != nil || color != nil
-	if id == uuid.Nil || edits == archive {
+	if edits == archive {
 		return FocusCategory{}, InvalidCategory
 	}
 	var key *string
@@ -155,7 +153,7 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uui
 		    updated_at=CASE WHEN ($4 AND archived_at IS NULL) OR ($3 IS NOT NULL AND name<>$3)
 		                         OR ($5 IS NOT NULL AND color<>$5)
 		                    THEN clock_timestamp() ELSE updated_at END
-		WHERE owner_int_id=$1 AND id=$2 RETURNING `+categoryColumns, ownerIntID, id, name, archive, color, key))
+		WHERE owner_int_id=$1 AND server_id=$2 RETURNING `+categoryColumns, ownerIntID, id, name, archive, color, key))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, CategoryNotFound
 	}
@@ -165,12 +163,12 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id uui
 	return c, tx.Commit(ctx)
 }
 
-// categoryWriteError reports a taken key, name or ID as a conflict.
+// categoryWriteError reports a taken key or name as a conflict.
 func categoryWriteError(err error) error {
 	var constraint *pgconn.PgError
 	if errors.As(err, &constraint) && constraint.Code == "23505" {
 		switch constraint.ConstraintName {
-		case "focus_category_key", "focus_category_active_name", "focus_categories_pkey":
+		case "focus_category_key", "focus_category_active_name":
 			return CategoryConflict
 		}
 	}
