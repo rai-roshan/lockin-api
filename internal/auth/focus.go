@@ -25,12 +25,19 @@ type FocusSession struct {
 	Mood             *string      `json:"mood,omitempty"`
 	MoodSubmittedAt  *time.Time   `json:"moodSubmittedAt,omitempty"`
 	Breaks           []FocusBreak `json:"breaks,omitempty"`
+	// ExtendedSeconds is focus time after the planned end, until the person finished the session.
+	ExtendedSeconds int64 `json:"extendedSeconds,omitempty"`
 }
 
 type SessionReceipt struct {
 	ClientID string `json:"clientId"`
 	ServerID int64  `json:"serverId"`
 	Inserted bool   `json:"-"` // true only when this call wrote a new row (not an idempotent replay)
+}
+
+// plannedEnd is where the planned focus time ran out, and where extra time begins.
+func (s FocusSession) plannedEnd() time.Time {
+	return s.EndedAt.Add(-time.Duration(s.ExtendedSeconds) * time.Second)
 }
 
 func validSessionMood(mood string) bool {
@@ -57,7 +64,11 @@ func (s FocusSession) valid() bool {
 	if s.EndedAt.Sub(s.StartedAt) > maxSessionSpan {
 		return false
 	}
-	away, ok := breakTime(s.Breaks, s.StartedAt, s.EndedAt)
+	if s.ExtendedSeconds < 0 || s.ExtendedSeconds > int64(maxSessionSpan/time.Second) {
+		return false
+	}
+	// Breaks belong to the planned time, so none may reach into the extra time.
+	away, ok := breakTime(s.Breaks, s.StartedAt, s.plannedEnd())
 	if !ok {
 		return false
 	}
@@ -65,11 +76,11 @@ func (s FocusSession) valid() bool {
 	deadline := s.StartedAt.Add(time.Duration(s.DurationSeconds)*time.Second + away)
 	switch s.CompletionReason {
 	case "end":
-		if !s.EndedAt.Equal(deadline) {
+		if !s.plannedEnd().Equal(deadline) {
 			return false
 		}
 	case "finish_early":
-		if s.EndedAt.Before(s.StartedAt) || !s.EndedAt.Before(deadline) {
+		if s.ExtendedSeconds != 0 || s.EndedAt.Before(s.StartedAt) || !s.EndedAt.Before(deadline) {
 			return false
 		}
 	default:
@@ -143,7 +154,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		return receipt, err
 	}
 
-	if err = saveBreaks(ctx, tx, serverID, session.Breaks); err != nil {
+	if err = saveMetadata(ctx, tx, serverID, session); err != nil {
 		return receipt, err
 	}
 

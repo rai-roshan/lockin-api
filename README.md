@@ -97,6 +97,17 @@ break may last; the server only checks that breaks are in order, don't overlap a
 inside the session, which may span at most 48 hours. Deploy the API and migration 013
 before an app that sends breaks, because older servers refuse the whole upload.
 
+## Extra time
+
+A session that keeps running past its planned end is sent with `extendedSeconds`, and
+`GET /v1/focus-sessions` returns it. `durationSeconds` stays the planned time and
+`completionReason` stays `end`, so `endedAt` equals `startedAt` plus `durationSeconds` plus
+every break plus `extendedSeconds`. It is stored as one `extended` row in
+`focus_session_metadata`, which starts at the planned end, and counts as focus time in the
+stats and the streak. Breaks can't reach into it. How long extra time may run is the app's
+rule. No migration is needed. Deploy the API before an app that sends it, because older
+servers refuse the whole upload.
+
 ## Focus categories
 
 Use the authenticated category collection to list or create a category. Use
