@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"lockin-api/internal/metrics"
 )
 
 type Fault string
@@ -32,12 +34,17 @@ type Service struct {
 	sessions SessionStore
 	// renew is how much remaining lifetime triggers a token rotation on a protected request.
 	renew time.Duration
+	// product counts sign-ups and sessions; nil counts nothing.
+	product *metrics.Product
 }
 
 // New builds a Service. renewWindow is how close to expiry a session is rotated.
 func New(db *pgxpool.Pool, verifier *oidc.IDTokenVerifier, sessions SessionStore, renewWindow time.Duration) *Service {
-	return &Service{db, verifier, sessions, renewWindow}
+	return &Service{db: db, verifier: verifier, sessions: sessions, renew: renewWindow}
 }
+
+// CountProduct makes the Service count sign-ups and saved sessions. Call it before serving requests.
+func (s *Service) CountProduct(p *metrics.Product) { s.product = p }
 
 // Profile is the public account information returned to a signed-in client.
 type Profile struct {
@@ -115,6 +122,9 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
+	}
+	if out.IsNewUser {
+		s.product.SignUp(ctx)
 	}
 	sessionToken, session, err := s.sessions.Create(ctx, out.User.ID, installationID)
 	if err != nil {
