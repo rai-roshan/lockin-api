@@ -97,7 +97,8 @@ func (s *Service) Sync(ctx context.Context, userID string, req SyncRequest) (Syn
 	// zone is known — the first /v1/focus-stats read stores it and recomputes then.
 	if anyInserted {
 		var tz *string
-		if err := tx.QueryRow(ctx, "SELECT time_zone FROM users WHERE int_id=$1", ownerIntID).Scan(&tz); err != nil {
+		if err := tx.QueryRow(ctx, `-- name: time_zone_read
+		SELECT time_zone FROM users WHERE int_id=$1`, ownerIntID).Scan(&tz); err != nil {
 			return result, err
 		}
 		if tz != nil && *tz != "" {

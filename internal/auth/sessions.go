@@ -56,10 +56,12 @@ func (p *PostgresSessions) Create(ctx context.Context, userID, installationID st
 		return "", s, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1 AND installation_id=$2", userID, installationID); err != nil {
+	if _, err = tx.Exec(ctx, `-- name: session_replace
+		DELETE FROM sessions WHERE user_id=$1 AND installation_id=$2`, userID, installationID); err != nil {
 		return "", s, err
 	}
-	if err = tx.QueryRow(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id", userID, installationID, digest(token), s.ExpiresAt).Scan(&s.ID); err != nil {
+	if err = tx.QueryRow(ctx, `-- name: session_create
+		INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id`, userID, installationID, digest(token), s.ExpiresAt).Scan(&s.ID); err != nil {
 		return "", s, err
 	}
 	return token, s, tx.Commit(ctx)
@@ -67,7 +69,8 @@ func (p *PostgresSessions) Create(ctx context.Context, userID, installationID st
 
 func (p *PostgresSessions) Lookup(ctx context.Context, token string) (Session, error) {
 	var s Session
-	err := p.db.QueryRow(ctx, "SELECT id,user_id,installation_id,expires_at FROM sessions WHERE token_hash=$1 AND expires_at>now()", digest(token)).Scan(&s.ID, &s.UserID, &s.InstallationID, &s.ExpiresAt)
+	err := p.db.QueryRow(ctx, `-- name: session_lookup
+		SELECT id,user_id,installation_id,expires_at FROM sessions WHERE token_hash=$1 AND expires_at>now()`, digest(token)).Scan(&s.ID, &s.UserID, &s.InstallationID, &s.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNoSession
 	}
@@ -78,18 +81,21 @@ func (p *PostgresSessions) Lookup(ctx context.Context, token string) (Session, e
 func (p *PostgresSessions) Renew(ctx context.Context, s Session) (string, Session, error) {
 	token := secret()
 	next := Session{UserID: s.UserID, InstallationID: s.InstallationID, ExpiresAt: time.Now().UTC().Add(p.lifetime)}
-	if err := p.db.QueryRow(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id", s.UserID, s.InstallationID, digest(token), next.ExpiresAt).Scan(&next.ID); err != nil {
+	if err := p.db.QueryRow(ctx, `-- name: session_renew
+		INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id`, s.UserID, s.InstallationID, digest(token), next.ExpiresAt).Scan(&next.ID); err != nil {
 		return "", next, err
 	}
 	return token, next, nil
 }
 
 func (p *PostgresSessions) RevokeDevice(ctx context.Context, userID, installationID string) error {
-	_, err := p.db.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1 AND installation_id=$2", userID, installationID)
+	_, err := p.db.Exec(ctx, `-- name: session_revoke
+		DELETE FROM sessions WHERE user_id=$1 AND installation_id=$2`, userID, installationID)
 	return err
 }
 
 func (p *PostgresSessions) DeleteExpired(ctx context.Context) error {
-	_, err := p.db.Exec(ctx, "DELETE FROM sessions WHERE expires_at<now()")
+	_, err := p.db.Exec(ctx, `-- name: session_cleanup
+		DELETE FROM sessions WHERE expires_at<now()`)
 	return err
 }

@@ -20,7 +20,7 @@ iPhone -> https://lockin-api-649224919277.asia-south1.run.app (Cloud Run, manage
 | Deploy service account | `lockin-deployer@lock-in-app-517807.iam.gserviceaccount.com` |
 | Backup service account | `lockin-backup@lock-in-app-517807.iam.gserviceaccount.com` |
 | Workload Identity provider | `projects/649224919277/locations/global/workloadIdentityPools/github/providers/lockin-api` (only `rai-roshan/lockin-api`) |
-| Secrets | `lockin-database-url` |
+| Secrets | `lockin-database-url`, `lockin-grafana-otlp-headers` |
 | Backup bucket | `gs://lock-in-app-517807-lockin-backups` (30-day retention) |
 | Budget | `lock-in-app-517807-budget` (billing account is in INR), alerts at 50/90/100% |
 
@@ -41,6 +41,7 @@ Repository variables (Settings > Secrets and variables > Actions > Variables):
 | `PUBLIC_ORIGIN` | `https://lockin-api-649224919277.asia-south1.run.app` (used only by the post-deploy health check) |
 | `GOOGLE_AUDIENCE` | the Web OAuth client ID |
 | `BACKUP_BUCKET` | `lock-in-app-517807-lockin-backups` |
+| `GRAFANA_OTLP_ENDPOINT` | the Grafana Cloud OTLP endpoint, ending in `/otlp`; empty turns metrics off |
 
 No GitHub secrets are needed: Actions authenticates to Google Cloud through
 Workload Identity Federation. Add required reviewers to the `production`
@@ -90,6 +91,46 @@ pg_restore --no-owner --clean --if-exists --single-transaction --exit-on-error \
 This replaces the current data, and either completes or changes nothing. Don't
 restore as an admin role: the tables would then belong to that role and the API
 would lose access to them.
+
+## Metrics
+
+The API pushes metrics to Grafana Cloud. Set this up before merging a version whose
+`deploy.yml` names the `lockin-grafana-otlp-headers` secret, because that deploy fails
+without it.
+
+1. In the Grafana Cloud portal, open the stack's OpenTelemetry tile and generate a token.
+   It shows `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.
+2. Store the headers value (`Authorization=Basic%20...`) without echoing it:
+   ```sh
+   printf 'OTEL_EXPORTER_OTLP_HEADERS value: '; read -rs HEADERS; echo
+   printf '%s' "$HEADERS" | gcloud secrets create lockin-grafana-otlp-headers \
+     --project lock-in-app-517807 --replication-policy=user-managed \
+     --locations=asia-south1 --data-file=-
+   unset HEADERS
+   gcloud secrets add-iam-policy-binding lockin-grafana-otlp-headers --project lock-in-app-517807 \
+     --member="serviceAccount:lockin-api-runtime@lock-in-app-517807.iam.gserviceaccount.com" \
+     --role=roles/secretmanager.secretAccessor
+   ```
+3. Set the `GRAFANA_OTLP_ENDPOINT` repository variable, for deploys by GitHub Actions.
+4. `just deploy` changes only the image, so give the service the settings once by hand:
+   ```sh
+   gcloud run services update lockin-api --project lock-in-app-517807 --region asia-south1 \
+     --update-env-vars "OTEL_EXPORTER_OTLP_ENDPOINT=<endpoint>" \
+     --update-secrets "OTEL_EXPORTER_OTLP_HEADERS=lockin-grafana-otlp-headers:latest"
+   ```
+
+To turn metrics off, run
+`gcloud run services update lockin-api --project lock-in-app-517807 --region asia-south1 --remove-env-vars OTEL_EXPORTER_OTLP_ENDPOINT`
+and clear the repository variable.
+
+Cloud Run runs the API only during requests, startup and shutdown, so after a quiet spell the
+last totals arrive when the instance stops, about 15 minutes later. Each start counts from zero
+under a new `instance` label and may send only once, so `rate()` and `increase()` miss data.
+Add up the last value of each instance instead:
+
+```promql
+sum by (http_route) (last_over_time(http_server_request_duration_seconds_count{job="lockin-api"}[$__range]))
+```
 
 ## One-time Supabase setup
 

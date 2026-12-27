@@ -106,7 +106,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	session.EndedAt = session.EndedAt.UTC()
 
 	var existingServerID int64
-	err := tx.QueryRow(ctx, `SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
+	err := tx.QueryRow(ctx, `-- name: focus_find
+		SELECT server_id FROM focus_sessions WHERE owner_int_id=$1 AND client_id=$2`,
 		ownerIntID, session.ClientID).Scan(&existingServerID)
 	if err == nil {
 		// The first upload's reply can be lost, and the answer picked before the retry. Save it now:
@@ -121,7 +122,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	}
 
 	var collision bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM focus_sessions
+	err = tx.QueryRow(ctx, `-- name: focus_overlap
+		SELECT EXISTS(SELECT 1 FROM focus_sessions
 		WHERE owner_int_id=$1 AND $2::timestamptz<$3::timestamptz
 		AND started_at<ended_at AND started_at<$3 AND ended_at>$2
 		AND started_at>=$2::timestamptz - $4::interval)`,
@@ -135,7 +137,7 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 
 	if session.CategoryID != nil {
 		var owned bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2)",
+		err = tx.QueryRow(ctx, "-- name: focus_category\nSELECT EXISTS(SELECT 1 FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2)",
 			ownerIntID, *session.CategoryID).Scan(&owned)
 		if err != nil {
 			return receipt, err
@@ -146,7 +148,8 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	}
 
 	var serverID int64
-	err = tx.QueryRow(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_server_id)
+	err = tx.QueryRow(ctx, `-- name: focus_insert
+		INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_server_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING server_id`,
 		ownerIntID, session.ClientID, strings.TrimSpace(session.Name), session.StartedAt, session.EndedAt,
 		session.DurationSeconds, session.CompletionReason, session.CategoryID).Scan(&serverID)
@@ -170,7 +173,8 @@ func saveMood(ctx context.Context, tx pgx.Tx, serverID int64, session FocusSessi
 	if session.Mood == nil || *session.Mood == "skipped" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
+	_, err := tx.Exec(ctx, `-- name: focus_mood_insert
+		INSERT INTO focus_session_feedback(session_server_id,mood,submitted_at)
 		VALUES ($1,$2,$3) ON CONFLICT (session_server_id) DO NOTHING`,
 		serverID, *session.Mood, session.MoodSubmittedAt.UTC().Truncate(time.Microsecond))
 	return err
@@ -178,7 +182,8 @@ func saveMood(ctx context.Context, tx pgx.Tx, serverID int64, session FocusSessi
 
 func lockOwner(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {
 	var ownerIntID int64
-	err := tx.QueryRow(ctx, "SELECT int_id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&ownerIntID)
+	err := tx.QueryRow(ctx, `-- name: owner_lock
+		SELECT int_id FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&ownerIntID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, Unauthorized
 	}

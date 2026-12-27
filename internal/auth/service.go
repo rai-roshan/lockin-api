@@ -97,14 +97,16 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	// The identity upsert serialises concurrent onboarding: its unique (issuer,subject) resolves
 	// racing first sign-ins to one account. The deferred user FK is checked at commit.
 	candidate := uuid.Must(uuid.NewV7()).String()
-	err = tx.QueryRow(ctx, `INSERT INTO auth_identities(issuer,subject,user_id)
+	err = tx.QueryRow(ctx, `-- name: identity_upsert
+ INSERT INTO auth_identities(issuer,subject,user_id)
  VALUES('https://accounts.google.com',$1,$2) ON CONFLICT(issuer,subject)
  DO UPDATE SET subject=excluded.subject RETURNING user_id`, token.Subject, candidate).Scan(&out.User.ID)
 	if err != nil {
 		return out, err
 	}
 	out.IsNewUser = out.User.ID == candidate
-	err = tx.QueryRow(ctx, `INSERT INTO users(id,display_name,email) VALUES($1,$2,$3)
+	err = tx.QueryRow(ctx, `-- name: user_upsert
+ INSERT INTO users(id,display_name,email) VALUES($1,$2,$3)
  ON CONFLICT(id) DO UPDATE SET display_name=coalesce(excluded.display_name,users.display_name),
  email=coalesce(excluded.email,users.email) RETURNING id,display_name,email`,
 		out.User.ID, claims.Name, claims.Email).Scan(&out.User.ID, &out.User.Name, &out.User.Email)
@@ -146,13 +148,15 @@ func (s *Service) Authenticate(ctx context.Context, token string) (string, *Rene
 // CheckDatabase reports whether PostgreSQL answers a query.
 func (s *Service) CheckDatabase(ctx context.Context) error {
 	var one int
-	return s.db.QueryRow(ctx, "SELECT 1").Scan(&one)
+	return s.db.QueryRow(ctx, `-- name: health_check
+		SELECT 1`).Scan(&one)
 }
 
 // Me returns the profile of a user already authenticated by Authenticate.
 func (s *Service) Me(ctx context.Context, userID string) (Profile, error) {
 	var p Profile
-	err := s.db.QueryRow(ctx, "SELECT id,display_name,email FROM users WHERE id=$1", userID).Scan(&p.ID, &p.Name, &p.Email)
+	err := s.db.QueryRow(ctx, `-- name: user_profile
+		SELECT id,display_name,email FROM users WHERE id=$1`, userID).Scan(&p.ID, &p.Name, &p.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, Unauthorized
 	}

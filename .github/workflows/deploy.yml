@@ -58,8 +58,8 @@ jobs:
             --allow-unauthenticated \
             --port 8080 --cpu 1 --memory 512Mi \
             --min-instances 0 --max-instances 1 \
-            --set-env-vars "LISTEN_ADDR=0.0.0.0:8080,GOOGLE_AUDIENCE=${{ vars.GOOGLE_AUDIENCE }}" \
-            --set-secrets "DATABASE_URL=lockin-database-url:latest" \
+            --set-env-vars "LISTEN_ADDR=0.0.0.0:8080,GOOGLE_AUDIENCE=${{ vars.GOOGLE_AUDIENCE }},OTEL_EXPORTER_OTLP_ENDPOINT=${{ vars.GRAFANA_OTLP_ENDPOINT }}" \
+            --set-secrets "DATABASE_URL=lockin-database-url:latest,OTEL_EXPORTER_OTLP_HEADERS=lockin-grafana-otlp-headers:latest" \
             --quiet
 
       - name: Smoke test

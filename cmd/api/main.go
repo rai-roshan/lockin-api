@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/metrics"
 	"lockin-api/internal/ratelimit"
 	"log"
 	"net"
@@ -22,8 +23,9 @@ import (
 const (
 	sessionLifetime = 90 * 24 * time.Hour
 	renewWindow     = 10 * 24 * time.Hour
-	// Cloud Run sends SIGKILL 10 seconds after SIGTERM; draining for less leaves time to close the pool.
-	drainTimeout = 8 * time.Second
+	// Cloud Run sends SIGKILL 10 seconds after SIGTERM; draining for less leaves time to send the
+	// last metrics (metrics.FlushTimeout) and close the pool.
+	drainTimeout = 7 * time.Second
 
 	// Requests per minute, which is also the largest burst.
 	overallPerIP    = 300
@@ -98,7 +100,16 @@ func main() {
 	if databaseURL == "" && os.Getenv("PGHOST") == "" {
 		log.Fatal("set DATABASE_URL or PostgreSQL connection environment variables")
 	}
-	db, e := pgxpool.New(ctx, databaseURL)
+	config, e := pgxpool.ParseConfig(databaseURL)
+	if e != nil {
+		log.Fatal("invalid database configuration")
+	}
+	meters, stopMetrics, e := metrics.Start(ctx)
+	if e != nil {
+		log.Fatal("invalid metrics configuration: ", e)
+	}
+	metrics.TraceQueries(meters, config)
+	db, e := pgxpool.NewWithConfig(ctx, config)
 	if e != nil {
 		log.Fatal("invalid database configuration")
 	}
@@ -146,13 +157,26 @@ func main() {
 		SignIn:  ratelimit.NewMemory(signInPerIP, time.Minute),
 		User:    ratelimit.NewMemory(requestsPerUser, time.Minute),
 	}
-	server := http.Server{Addr: addr, Handler: httpapi.New(s, limits), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	if e := metrics.RecordPool(meters, db); e != nil {
+		log.Fatal("cannot measure the connection pool: ", e)
+	}
+	handler, e := metrics.HTTP(meters, httpapi.New(s, limits))
+	if e != nil {
+		log.Fatal("cannot measure requests: ", e)
+	}
+	server := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	listener, e := net.Listen("tcp", addr)
 	if e != nil {
 		log.Fatal(e)
 	}
-	if e := serve(ctx, &server, listener, drainTimeout); e != nil {
-		log.Fatal("server stopped: ", e)
+	served := serve(ctx, &server, listener, drainTimeout)
+	flushCtx, cancel := context.WithTimeout(context.Background(), metrics.FlushTimeout)
+	defer cancel()
+	if e := stopMetrics(flushCtx); e != nil {
+		log.Print("last metrics were not sent: ", e)
+	}
+	if served != nil {
+		log.Fatal("server stopped: ", served)
 	}
 	log.Print("server stopped cleanly")
 }
