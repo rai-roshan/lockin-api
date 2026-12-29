@@ -132,6 +132,14 @@ each new category an auto-increment number ID, and a request that sends one is r
 Sessions carry the category ID and their own name, so renaming a category leaves past
 sessions alone. A session can omit the ID.
 
+`DELETE /v1/focus-categories/{categoryId}` permanently deletes the category's sessions, with
+their breaks and moods, and archives the category. Archiving with `PATCH`, as older apps do,
+keeps the sessions. The streak never drops because of a delete: `recomputeStreak` starts from
+the saved `focus_streak` row, so every day of that run still counts and the best run only
+grows. A session that ended before its category was deleted or archived but is uploaded
+later is not stored, and gets the sync status `CATEGORY_DELETED`. No migration is needed.
+Deploy the API before an app that uses it.
+
 Migration 016 replaces the UUIDs that the app used to send. It numbers the categories,
 moves the sessions over and drops the UUID columns in one transaction. Only a backup
 brings the UUIDs back, so run `just backup-production` before deploying it. It breaks app

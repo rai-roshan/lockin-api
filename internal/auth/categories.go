@@ -16,6 +16,8 @@ const (
 	InvalidCategory  Fault = "INVALID_CATEGORY"
 	CategoryConflict Fault = "CATEGORY_CONFLICT"
 	CategoryNotFound Fault = "CATEGORY_NOT_FOUND"
+	// CategoryDeleted is a sync status: the session ended before its category was deleted.
+	CategoryDeleted Fault = "CATEGORY_DELETED"
 )
 
 type FocusCategory struct {
@@ -159,6 +161,56 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id int
 	}
 	if err != nil {
 		return c, categoryWriteError(err)
+	}
+	return c, tx.Commit(ctx)
+}
+
+// DeleteFocusCategory archives a category and permanently deletes its sessions, with their breaks and
+// moods. The streak stays as it was. An archived category is left alone, so a retry is safe.
+func (s *Service) DeleteFocusCategory(ctx context.Context, userID string, id int64) (FocusCategory, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return FocusCategory{}, err
+	}
+	defer tx.Rollback(ctx)
+	ownerIntID, err := lockOwner(ctx, tx, userID)
+	if err != nil {
+		return FocusCategory{}, err
+	}
+	var done bool
+	var tz *string
+	err = tx.QueryRow(ctx, `-- name: category_delete_state
+		SELECT c.archived_at IS NOT NULL, u.time_zone
+		FROM focus_categories c JOIN users u ON u.int_id=c.owner_int_id
+		WHERE c.owner_int_id=$1 AND c.server_id=$2`, ownerIntID, id).Scan(&done, &tz)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FocusCategory{}, CategoryNotFound
+	}
+	if err != nil {
+		return FocusCategory{}, err
+	}
+	if !done {
+		// Save the streak while the sessions that earned it are still here. Without a time zone no
+		// streak has been shown yet.
+		if tz != nil {
+			if _, _, _, err := recomputeStreak(ctx, tx, ownerIntID, *tz); err != nil {
+				return FocusCategory{}, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `-- name: category_sessions_delete
+			DELETE FROM focus_sessions WHERE owner_int_id=$1 AND category_server_id=$2`, ownerIntID, id); err != nil {
+			return FocusCategory{}, err
+		}
+		if _, err := tx.Exec(ctx, `-- name: category_delete
+			UPDATE focus_categories SET archived_at=clock_timestamp(), updated_at=clock_timestamp()
+			WHERE owner_int_id=$1 AND server_id=$2`, ownerIntID, id); err != nil {
+			return FocusCategory{}, err
+		}
+	}
+	c, err := readCategory(tx.QueryRow(ctx, "-- name: category_read\nSELECT "+categoryColumns+
+		" FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2", ownerIntID, id))
+	if err != nil {
+		return c, err
 	}
 	return c, tx.Commit(ctx)
 }

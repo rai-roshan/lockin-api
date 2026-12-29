@@ -43,6 +43,11 @@ func TestStreakSummaryGrace(t *testing.T) {
 	if s := streakSummary(9, &start, &last, loc); s.Current != 3 {
 		t.Fatalf("active yesterday: current=%d, want 3", s.Current)
 	}
+	// Travelled west: the saved last day is still tomorrow here -> alive.
+	start, last = day(-1), day(1)
+	if s := streakSummary(9, &start, &last, loc); s.Current != 3 {
+		t.Fatalf("active tomorrow: current=%d, want 3", s.Current)
+	}
 	// Last active two days ago -> lapsed, current 0 but best kept.
 	start, last = day(-5), day(-2)
 	s := streakSummary(9, &start, &last, loc)

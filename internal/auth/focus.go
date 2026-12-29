@@ -128,6 +128,31 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 		return receipt, err
 	}
 
+	var category string
+	if session.CategoryID != nil {
+		var key *string
+		var name string
+		var archived *time.Time
+		err = tx.QueryRow(ctx, `-- name: focus_category
+		SELECT key_word,name,archived_at FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2`,
+			ownerIntID, *session.CategoryID).Scan(&key, &name, &archived)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return receipt, InvalidSession
+		}
+		if err != nil {
+			return receipt, err
+		}
+		// A phone that was offline when the category was deleted can still upload its sessions.
+		if archived != nil && !session.EndedAt.After(*archived) {
+			return receipt, CategoryDeleted
+		}
+		if key != nil {
+			category = *key
+		} else { // from before the key_word backfill
+			category = categoryKey(name)
+		}
+	}
+
 	var collision bool
 	err = tx.QueryRow(ctx, `-- name: focus_overlap
 		SELECT EXISTS(SELECT 1 FROM focus_sessions
@@ -140,26 +165,6 @@ func applyFocus(ctx context.Context, tx pgx.Tx, ownerIntID int64, session FocusS
 	}
 	if collision {
 		return receipt, SessionConflict
-	}
-
-	var category string
-	if session.CategoryID != nil {
-		var key *string
-		var name string
-		err = tx.QueryRow(ctx, `-- name: focus_category
-		SELECT key_word,name FROM focus_categories WHERE owner_int_id=$1 AND server_id=$2`,
-			ownerIntID, *session.CategoryID).Scan(&key, &name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return receipt, InvalidSession
-		}
-		if err != nil {
-			return receipt, err
-		}
-		if key != nil {
-			category = *key
-		} else { // from before the key_word backfill
-			category = categoryKey(name)
-		}
 	}
 
 	var serverID int64

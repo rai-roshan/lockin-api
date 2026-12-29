@@ -148,8 +148,9 @@ func (s *Service) recomputeAndRead(ctx context.Context, ownerIntID int64, tzName
 	return streakSummary(longest, start, last, loc), nil
 }
 
-// recomputeStreak rebuilds the streak row from the account's active days (10+ focused minutes) in
-// tzName and upserts it. Called under the owner lock, from the sync write path and from a read.
+// recomputeStreak extends the streak row with the account's active days (10+ focused minutes) in
+// tzName. Every day of the saved run keeps counting and the best run never shrinks, because the
+// sessions that earned them may have been deleted with their category. Called under the owner lock.
 func recomputeStreak(ctx context.Context, tx pgx.Tx, ownerIntID int64, tzName string) (start, last *time.Time, longest int, err error) {
 	rows, err := tx.Query(ctx, `-- name: streak_days
 		SELECT d FROM (
@@ -157,7 +158,11 @@ func recomputeStreak(ctx context.Context, tx pgx.Tx, ownerIntID int64, tzName st
 		         SUM(EXTRACT(EPOCH FROM (f.ended_at - f.started_at)) - COALESCE(b.sec, 0)) AS sec
 		  FROM focus_sessions f `+breakJoin+`
 		  WHERE f.owner_int_id = $1 GROUP BY 1) t
-		WHERE t.sec >= $3 ORDER BY d`, ownerIntID, tzName, streakThreshold)
+		WHERE t.sec >= $3
+		UNION
+		SELECT generate_series(streak_start, streak_last, interval '1 day')::date
+		FROM focus_streak WHERE owner_int_id = $1 AND streak_last IS NOT NULL
+		ORDER BY d`, ownerIntID, tzName, streakThreshold)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -176,16 +181,16 @@ func recomputeStreak(ctx context.Context, tx pgx.Tx, ownerIntID int64, tzName st
 
 	longest, start, last = walkStreak(days)
 	if last == nil {
-		_, err = tx.Exec(ctx, `-- name: streak_clear
+		_, err = tx.Exec(ctx, `-- name: streak_none
 			INSERT INTO focus_streak(owner_int_id,streak_start,streak_last,longest)
-			VALUES($1,NULL,NULL,0)
-			ON CONFLICT(owner_int_id) DO UPDATE SET streak_start=NULL,streak_last=NULL,longest=0`, ownerIntID)
+			VALUES($1,NULL,NULL,0) ON CONFLICT(owner_int_id) DO NOTHING`, ownerIntID)
 	} else {
-		_, err = tx.Exec(ctx, `-- name: streak_save
+		err = tx.QueryRow(ctx, `-- name: streak_save
 			INSERT INTO focus_streak(owner_int_id,streak_start,streak_last,longest)
 			VALUES($1,$2,$3,$4)
-			ON CONFLICT(owner_int_id) DO UPDATE SET streak_start=$2,streak_last=$3,longest=$4`,
-			ownerIntID, *start, *last, longest)
+			ON CONFLICT(owner_int_id) DO UPDATE
+			SET streak_start=$2,streak_last=$3,longest=GREATEST(focus_streak.longest,$4) RETURNING longest`,
+			ownerIntID, *start, *last, longest).Scan(&longest)
 	}
 	return start, last, longest, err
 }
@@ -215,7 +220,8 @@ func walkStreak(days []time.Time) (longest int, start, last *time.Time) {
 }
 
 // streakSummary derives the shown current streak from the stored row. The current streak is alive
-// only while the last active day is today or yesterday in the user's zone (the midnight grace).
+// only while the last active day is today or yesterday in the user's zone (the midnight grace), or
+// tomorrow: after travelling west, the saved day can be ahead of the new zone's for some hours.
 func streakSummary(longest int, start, last *time.Time, loc *time.Location) StreakSummary {
 	sum := StreakSummary{Best: longest}
 	if start == nil || last == nil {
@@ -230,7 +236,7 @@ func streakSummary(longest int, start, last *time.Time, loc *time.Location) Stre
 	startDay := civilUTC(start.Year(), int(start.Month()), start.Day())
 
 	switch daysBetween(lastDay, today) {
-	case 0, 1: // active today or yesterday — streak still alive
+	case -1, 0, 1:
 		sum.Current = daysBetween(startDay, lastDay) + 1
 	}
 	return sum
