@@ -46,4 +46,11 @@ func registerCategoryRoutes(m *http.ServeMux, s *auth.Service, limit ratelimit.L
 		}
 		return s.UpdateFocusCategory(r.Context(), userID, id, body.Name, body.Color, body.Archived != nil)
 	})))
+	m.HandleFunc("DELETE /v1/focus-categories/{categoryId}", wrap(authed(s, limit, func(r *http.Request, userID string) (any, error) {
+		id, err := strconv.ParseInt(r.PathValue("categoryId"), 10, 64)
+		if err != nil {
+			return nil, auth.InvalidCategory
+		}
+		return s.DeleteFocusCategory(r.Context(), userID, id)
+	})))
 }

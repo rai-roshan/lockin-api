@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.18.0"
+  "version": "0.19.0"
  },
  "paths": {
   "/health": {
@@ -723,7 +723,7 @@
   "/v1/focus-categories/{categoryId}": {
    "patch": {
     "operationId": "UpdateFocusCategory",
-    "description": "Rename and/or recolour a category, or archive it. Archiving cannot be combined with other changes. Repeating an archive is safe. Archiving preserves session links and colour. updatedAt changes only when the name or colour actually changes, or on the first archive.",
+    "description": "Rename and/or recolour a category, or archive it. Archiving cannot be combined with other changes. Repeating an archive is safe. Archiving preserves session links and colour. updatedAt changes only when the name or colour actually changes, or on the first archive. The sessions stay; use DELETE to remove them too.",
     "security": [
      {
       "bearer": []
@@ -851,6 +851,106 @@
      },
      "409": {
       "description": "CATEGORY_CONFLICT (another category, possibly archived, has this name)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "CATEGORY_NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Too many requests",
+      "headers": {
+       "Retry-After": {
+        "description": "Seconds to wait before trying again",
+        "schema": {
+         "type": "integer",
+         "minimum": 1
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "DeleteFocusCategory",
+    "description": "Permanently delete a category's sessions, with their breaks and moods, and archive the category. The streak stays as it was, including days whose sessions are gone. A category that is already archived is returned unchanged, so repeating is safe. Adding the name again brings the category back without its sessions.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "categoryId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The deleted category, with archivedAt set",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FocusCategory"
+        },
+        "example": {
+         "id": 42,
+         "name": "Reading",
+         "color": "teal",
+         "createdAt": "2026-12-15T09:00:00Z",
+         "updatedAt": "2026-12-15T10:00:00Z",
+         "archivedAt": "2026-12-15T10:00:00Z"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Invalid login or expired access",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "SERVICE_UNAVAILABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "INVALID_CATEGORY",
       "content": {
        "application/json": {
         "schema": {
@@ -1552,7 +1652,7 @@
         },
         "status": {
          "type": "string",
-         "description": "\"ok\", or a fault code such as SESSION_CONFLICT or INVALID_SESSION"
+         "description": "\"ok\", or a fault code such as SESSION_CONFLICT or INVALID_SESSION. CATEGORY_DELETED means the session ended before its category was deleted or archived: it was not stored, and the app should drop its copy."
         }
        },
        "required": [
