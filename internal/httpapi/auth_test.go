@@ -107,12 +107,21 @@ func TestAuthenticationContract(t *testing.T) {
 	userID := first["user"].(map[string]any)["id"]
 
 	// A returning sign-in on the same device keeps the account and replaces the session.
+	// It also clears expired sessions.
+	_, e = db.Exec(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,now()-interval '1 day')",
+		userID, uuid.New(), []byte(uuid.NewString()))
+	check(e)
 	second := signIn(idToken("test-audience"), installA, 200)
 	if second["isNewUser"] != false || second["user"].(map[string]any)["id"] != userID {
 		t.Fatal("returning sign-in")
 	}
 	if got := totals()["lockin.signups{}"]; got != 1 {
 		t.Fatalf("got %v sign-ups after one new and one returning sign-in, want 1", got)
+	}
+	var expired int
+	check(db.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE user_id=$1 AND expires_at<now()", userID).Scan(&expired))
+	if expired != 0 {
+		t.Fatalf("%d expired sessions left after a sign-in", expired)
 	}
 	tokenA := second["sessionToken"].(string)
 

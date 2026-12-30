@@ -3,7 +3,7 @@ package httpapi
 import (
 	"context"
 	"lockin-api/internal/ratelimit"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -31,7 +31,7 @@ func take(ctx context.Context, l ratelimit.Limiter, key string) error {
 	}
 	wait, err := l.Take(ctx, key)
 	if err != nil {
-		log.Print("rate limiter unavailable: ", err)
+		slog.ErrorContext(ctx, "rate limiter unavailable", "error", err)
 		return nil
 	}
 	if wait > 0 {

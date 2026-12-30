@@ -17,8 +17,9 @@ const maxStatsSpan = 370 * 24 * time.Hour
 const dateLayout = "2006-01-02"
 
 // breakJoin attaches each session's total break seconds. f must be the focus_sessions alias.
-const breakJoin = `LEFT JOIN (SELECT focus_session_id, SUM(duration_seconds) AS sec
-	FROM focus_session_metadata WHERE type='break' GROUP BY focus_session_id) b ON b.focus_session_id=f.server_id`
+// LATERAL makes it read only those sessions' breaks, not every user's.
+const breakJoin = `LEFT JOIN LATERAL (SELECT SUM(duration_seconds) AS sec
+	FROM focus_session_metadata WHERE type='break' AND focus_session_id=f.server_id) b ON true`
 
 // DayStat is one calendar day's focused time, in the request's time zone.
 type DayStat struct {
@@ -44,7 +45,8 @@ type StatsResult struct {
 func (s *Service) FocusStats(ctx context.Context, userID, from, to, tzName string) (StatsResult, error) {
 	var result StatsResult
 	loc, err := time.LoadLocation(tzName)
-	if tzName == "" || err != nil {
+	// Go resolves "Local" to the server's own zone, which PostgreSQL doesn't know.
+	if tzName == "" || tzName == "Local" || err != nil {
 		return result, Invalid
 	}
 	fromD, errFrom := time.ParseInLocation(dateLayout, from, loc)

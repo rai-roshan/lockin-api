@@ -14,6 +14,10 @@ import (
 const InvalidSession Fault = "INVALID_SESSION"
 const SessionConflict Fault = "SESSION_CONFLICT"
 
+// maxClockLead is how far a phone's clock may run ahead of the server's. A session further in the
+// future would hold the streak's last day there, and show no current streak until that day.
+const maxClockLead = 24 * time.Hour
+
 type FocusSession struct {
 	ClientID         uuid.UUID    `json:"clientId"`
 	Name             string       `json:"name"`
