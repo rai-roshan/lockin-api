@@ -18,6 +18,9 @@ const (
 // queries look back this far for sessions that started before their window.
 const maxSessionSpan = 48 * time.Hour
 
+// maxBreaks limits the rows one session can store.
+const maxBreaks = 200
+
 // FocusBreak is time away during a session. It doesn't count as focus time and moves the
 // session's end by its duration.
 type FocusBreak struct {

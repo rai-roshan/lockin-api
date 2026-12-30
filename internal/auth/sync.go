@@ -65,6 +65,11 @@ func (s *Service) Sync(ctx context.Context, userID string, req SyncRequest) (Syn
 	result.Sessions = make([]SyncSessionResult, 0, len(req.Sessions))
 	result.Feedback = make([]SyncFeedbackResult, 0, len(req.Feedback))
 
+	done, err := s.writes.take(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	defer done()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return result, err

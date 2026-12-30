@@ -16,6 +16,7 @@ type Limits struct {
 	Overall ratelimit.Limiter // every request, per client IP
 	SignIn  ratelimit.Limiter // Google sign-in, per client IP
 	User    ratelimit.Limiter // authenticated requests, per user across devices
+	Sync    ratelimit.Limiter // uploads, per user across devices, on top of User
 }
 
 // rateLimited is the error for a refused request.

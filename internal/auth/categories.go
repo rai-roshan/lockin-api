@@ -16,8 +16,15 @@ const (
 	InvalidCategory  Fault = "INVALID_CATEGORY"
 	CategoryConflict Fault = "CATEGORY_CONFLICT"
 	CategoryNotFound Fault = "CATEGORY_NOT_FOUND"
+	CategoryLimit    Fault = "CATEGORY_LIMIT"
 	// CategoryDeleted is a sync status: the session ended before its category was deleted.
 	CategoryDeleted Fault = "CATEGORY_DELETED"
+)
+
+// Limits on one user's categories. Deleted ones keep their row, so they have a limit of their own.
+const (
+	maxCategories    = 200
+	maxCategoryNames = 1000 // deleted ones included
 )
 
 type FocusCategory struct {
@@ -90,6 +97,11 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID, name, color s
 		return FocusCategory{}, false, InvalidCategory
 	}
 	key := categoryKey(name)
+	done, err := s.writes.take(ctx, userID)
+	if err != nil {
+		return FocusCategory{}, false, err
+	}
+	defer done()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return FocusCategory{}, false, err
@@ -99,6 +111,18 @@ func (s *Service) CreateFocusCategory(ctx context.Context, userID, name, color s
 	ownerIntID, err := lockOwner(ctx, tx, userID)
 	if err != nil {
 		return FocusCategory{}, false, err
+	}
+	var active, all int
+	var known, archived bool // whether the key exists, and whether that category is deleted
+	err = tx.QueryRow(ctx, `-- name: category_count
+		SELECT count(*) FILTER (WHERE archived_at IS NULL), count(*), COALESCE(bool_or(key_word=$2),false),
+		       COALESCE(bool_or(key_word=$2 AND archived_at IS NOT NULL),false)
+		FROM focus_categories WHERE owner_int_id=$1`, ownerIntID, key).Scan(&active, &all, &known, &archived)
+	if err != nil {
+		return FocusCategory{}, false, err
+	}
+	if (active >= maxCategories && (!known || archived)) || (all >= maxCategoryNames && !known) {
+		return FocusCategory{}, false, CategoryLimit
 	}
 	c, err := readCategory(tx.QueryRow(ctx, `-- name: category_restore
 		UPDATE focus_categories SET name=$3, color=COALESCE(NULLIF($4,''),color), archived_at=NULL,
@@ -140,6 +164,11 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id int
 			return FocusCategory{}, InvalidCategory
 		}
 	}
+	done, err := s.writes.take(ctx, userID)
+	if err != nil {
+		return FocusCategory{}, err
+	}
+	defer done()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return FocusCategory{}, err
@@ -168,6 +197,11 @@ func (s *Service) UpdateFocusCategory(ctx context.Context, userID string, id int
 // DeleteFocusCategory archives a category and permanently deletes its sessions, with their breaks and
 // moods. The streak stays as it was. An archived category is left alone, so a retry is safe.
 func (s *Service) DeleteFocusCategory(ctx context.Context, userID string, id int64) (FocusCategory, error) {
+	done, err := s.writes.take(ctx, userID)
+	if err != nil {
+		return FocusCategory{}, err
+	}
+	defer done()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return FocusCategory{}, err
@@ -177,19 +211,19 @@ func (s *Service) DeleteFocusCategory(ctx context.Context, userID string, id int
 	if err != nil {
 		return FocusCategory{}, err
 	}
-	var done bool
+	var deleted bool
 	var tz *string
 	err = tx.QueryRow(ctx, `-- name: category_delete_state
 		SELECT c.archived_at IS NOT NULL, u.time_zone
 		FROM focus_categories c JOIN users u ON u.int_id=c.owner_int_id
-		WHERE c.owner_int_id=$1 AND c.server_id=$2`, ownerIntID, id).Scan(&done, &tz)
+		WHERE c.owner_int_id=$1 AND c.server_id=$2`, ownerIntID, id).Scan(&deleted, &tz)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FocusCategory{}, CategoryNotFound
 	}
 	if err != nil {
 		return FocusCategory{}, err
 	}
-	if !done {
+	if !deleted {
 		// Save the streak while the sessions that earned it are still here. Without a time zone no
 		// streak has been shown yet.
 		if tz != nil {

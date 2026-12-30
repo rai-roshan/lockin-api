@@ -32,6 +32,11 @@ func (s *Service) SubmitFeedback(ctx context.Context, userID, session, mood stri
 		return result, false, InvalidFeedback
 	}
 	submitted = submitted.UTC().Truncate(time.Microsecond)
+	done, err := s.writes.take(ctx, userID)
+	if err != nil {
+		return result, false, err
+	}
+	defer done()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return result, false, err

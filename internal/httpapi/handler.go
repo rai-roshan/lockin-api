@@ -23,8 +23,8 @@ type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
 const (
 	maxBody = 128 << 10
-	// Sessions carry any number of breaks, so uploads need more room.
-	maxSyncBody = 2 << 20
+	// Fits a full batch of sessions with the most breaks allowed.
+	maxSyncBody = 512 << 10
 )
 
 func wrap(fn endpoint) http.HandlerFunc { return wrapSized(maxBody, fn) }
@@ -59,7 +59,7 @@ func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 					status = 422
 				case auth.CategoryNotFound, auth.SessionNotFound:
 					status = http.StatusNotFound
-				case auth.CategoryConflict, auth.SessionConflict, auth.FeedbackExists:
+				case auth.CategoryConflict, auth.CategoryLimit, auth.SessionConflict, auth.FeedbackExists:
 					status = 409
 				case auth.SyncTooLarge:
 					status = http.StatusRequestEntityTooLarge
@@ -97,10 +97,18 @@ func logFailure(r *http.Request, id string, e error) {
 func decode(r *http.Request, v any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
-		return auth.Invalid
+	err := d.Decode(v)
+	if err == nil {
+		err = d.Decode(new(any))
 	}
-	return nil
+	var tooLarge *http.MaxBytesError
+	switch {
+	case err == io.EOF:
+		return nil
+	case errors.As(err, &tooLarge) && tooLarge.Limit == maxSyncBody:
+		return auth.SyncTooLarge
+	}
+	return auth.Invalid
 }
 
 func bearer(r *http.Request) (string, bool) {
@@ -117,18 +125,18 @@ func authed(s *auth.Service, limit ratelimit.Limiter, fn func(*http.Request, str
 		if !ok {
 			return nil, auth.Unauthorized
 		}
-		userID, renewal, err := s.Authenticate(r.Context(), token)
+		session, err := s.Authenticate(r.Context(), token)
 		if err != nil {
 			return nil, err
 		}
-		if renewal != nil {
+		if err := take(r.Context(), limit, session.UserID); err != nil {
+			return nil, err
+		}
+		if renewal := s.Renew(r.Context(), session); renewal != nil {
 			w.Header().Set("Lockin-Session-Token", renewal.Token)
 			w.Header().Set("Lockin-Session-Expires-At", renewal.ExpiresAt.UTC().Format(time.RFC3339))
 		}
-		if err := take(r.Context(), limit, userID); err != nil {
-			return nil, err
-		}
-		return fn(r, userID)
+		return fn(r, session.UserID)
 	}
 }
 
@@ -176,9 +184,12 @@ func New(s *auth.Service, limits Limits) http.Handler {
 		return s.FocusStats(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("tz"))
 	})))
 	m.HandleFunc("POST /v1/sync", wrapSized(maxSyncBody, authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
+		if err := take(r.Context(), limits.Sync, userID); err != nil {
+			return nil, err
+		}
 		var req auth.SyncRequest
-		if decode(r, &req) != nil {
-			return nil, auth.Invalid
+		if err := decode(r, &req); err != nil {
+			return nil, err
 		}
 		return s.Sync(r.Context(), userID, req)
 	})))

@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.19.0"
+  "version": "0.20.0"
  },
  "paths": {
   "/health": {
@@ -689,7 +689,7 @@
       }
      },
      "409": {
-      "description": "CATEGORY_CONFLICT (the ID belongs to a category with a different name)",
+      "description": "CATEGORY_LIMIT (the account has 200 categories, or 1,000 counting deleted ones)",
       "content": {
        "application/json": {
         "schema": {
@@ -1300,7 +1300,7 @@
       }
      },
      "413": {
-      "description": "SYNC_TOO_LARGE: more than 25 sessions or 25 feedback items",
+      "description": "SYNC_TOO_LARGE: more than 25 sessions, 25 feedback items or 512 KB",
       "content": {
        "application/json": {
         "schema": {
@@ -1585,6 +1585,7 @@
      },
      "breaks": {
       "type": "array",
+      "maxItems": 200,
       "items": {
        "$ref": "#/components/schemas/FocusBreak"
       },
