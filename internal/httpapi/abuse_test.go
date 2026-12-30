@@ -15,8 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/identity"
+	"lockin-api/internal/postgres"
 	"lockin-api/internal/ratelimit"
 )
 
@@ -118,13 +119,13 @@ func TestOneUserCannotHoldEveryConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth.LimitWaits(config)
+	postgres.LimitWaits(config)
 	db, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := httpapi.New(auth.New(db, nil, auth.NewPostgresSessions(db, time.Hour), 0), httpapi.Limits{})
+	handler := httpapi.New(services(db, nil, nil, identity.Config{Lifetime: time.Hour, RenewWindow: 0}), httpapi.Limits{})
 	send := func(method, path, token string, body []byte) int {
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)

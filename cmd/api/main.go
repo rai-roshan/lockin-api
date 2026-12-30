@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/identity"
 	"lockin-api/internal/metrics"
+	"lockin-api/internal/postgres"
 	"lockin-api/internal/ratelimit"
 	"log"
 	"log/slog"
@@ -89,7 +91,7 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener, drai
 
 // backfillCategoryKeys prints every category with its key, and exits with an error if keys would clash.
 func backfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) {
-	categories, err := auth.BackfillCategoryKeys(ctx, db, dryRun)
+	categories, err := postgres.BackfillCategoryKeys(ctx, db, dryRun)
 	changed := 0
 	for _, c := range categories {
 		note := ""
@@ -133,9 +135,9 @@ func main() {
 	if e != nil {
 		log.Fatal("invalid database configuration")
 	}
-	auth.LimitWaits(config)
+	postgres.LimitWaits(config)
 	if ca := os.Getenv("DATABASE_CA_CERT"); ca != "" {
-		if e := auth.VerifyServer(config, ca); e != nil {
+		if e := postgres.VerifyServer(config, ca); e != nil {
 			log.Fatal("invalid DATABASE_CA_CERT: ", e)
 		}
 	} else if os.Getenv("K_SERVICE") != "" {
@@ -155,7 +157,7 @@ func main() {
 		backfillCategoryKeys(ctx, db, true)
 		return
 	}
-	if e := auth.Migrate(ctx, db); e != nil {
+	if e := postgres.Migrate(ctx, db); e != nil {
 		log.Fatal("database migration failed: ", e)
 	}
 	switch command {
@@ -166,13 +168,17 @@ func main() {
 		return
 	}
 	// Not ctx: sign-ins still draining after SIGTERM may need to fetch Google's keys.
-	verifier := auth.NewGoogleVerifier(context.Background(), googleKeys, required("GOOGLE_AUDIENCE"))
-	s := auth.New(db, verifier, auth.NewPostgresSessions(db, sessionLifetime), renewWindow)
+	google := identity.NewGoogle(context.Background(), googleKeys, required("GOOGLE_AUDIENCE"))
 	product, e := metrics.NewProduct(meters)
 	if e != nil {
 		log.Fatal("cannot count product metrics: ", e)
 	}
-	s.CountProduct(product)
+	services := httpapi.Services{
+		Identity: identity.New(postgres.NewAccounts(db), postgres.NewSessions(db), google, product,
+			identity.Config{Lifetime: sessionLifetime, RenewWindow: renewWindow}),
+		Focus:   focus.New(postgres.NewFocus(db), product),
+		Healthy: func(ctx context.Context) error { return postgres.Check(ctx, db) },
+	}
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -187,7 +193,7 @@ func main() {
 	if e := metrics.RecordPool(meters, db); e != nil {
 		log.Fatal("cannot measure the connection pool: ", e)
 	}
-	handler, e := metrics.HTTP(meters, httpapi.New(s, limits))
+	handler, e := metrics.HTTP(meters, httpapi.New(services, limits))
 	if e != nil {
 		log.Fatal("cannot measure requests: ", e)
 	}

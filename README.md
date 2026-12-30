@@ -66,7 +66,16 @@ The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Termina
 5. Logout runs after sync: upload any queued sessions and check-ins first, then `POST /v1/auth/logout` with the bearer token, which revokes every session for the device. A repeat against an already-revoked session is also 204. Offline, clear local state and resend the logout on reconnect.
 
 ## Backend boundaries
-cmd/api assembles configuration and trusted dependencies. internal/httpapi translates wire requests, errors and correlation IDs, and its `requireSession` middleware authenticates every protected route and surfaces session renewals. internal/auth owns identity verification and the session store. The fixed Google issuer and unique Google subject identify accounts. Session and token lookups use SHA-256 digests; stores never hold a raw token. The session store is an interface (`SessionStore`) with a PostgreSQL implementation, so a cache-backed store can replace it without touching the handlers. Expired sessions are deleted at each sign-in, because Cloud Run stops idle instances before a daily timer would fire. A request that fails with 503 logs its cause with the `requestId` the caller got; on Cloud Run, search the logs for that ID. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 7 seconds to finish, sends the last metrics and exits. Keep credentials and request bodies out of proxy logs.
+cmd/api assembles configuration and trusted dependencies. The rest is in `internal/`:
+
+- `httpapi` translates requests, errors and correlation IDs, signs requests in and applies the rate limits.
+- `identity` signs people in with Google and keeps their device sessions. The fixed Google issuer and the unique Google subject identify an account.
+- `focus` holds the rules for sessions, breaks, moods, categories and streaks.
+- `postgres` holds all SQL and the migrations. It implements the store interfaces that `identity` and `focus` define, so those two know nothing about API requests or SQL, and their rules are tested without a database.
+- `fault` holds the errors a caller can act on. Each has a kind, which decides the HTTP status.
+- `metrics` and `ratelimit` stand alone.
+
+Session tokens are looked up by their SHA-256 digest; stores never see a token. To add a migration, add the next numbered file to `internal/postgres/migrations`. Expired sessions are deleted at each sign-in, because Cloud Run stops idle instances before a daily timer would fire. A request that fails with 503 logs its cause with the `requestId` the caller got; on Cloud Run, search the logs for that ID. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 7 seconds to finish, sends the last metrics and exits. Keep credentials and request bodies out of proxy logs.
 
 Tests use synthetic identity tokens. Configured iOS and backend client IDs must be checked during the iPhone integration milestone.
 

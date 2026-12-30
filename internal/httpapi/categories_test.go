@@ -15,13 +15,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/postgres"
 )
 
 type categoryHarness struct {
 	db     *pgxpool.Pool
-	svc    *auth.Service
+	svc    httpapi.Services
 	login  func() (uuid.UUID, string)
 	call   func(method, path, token string, body any) *httptest.ResponseRecorder
 	expect func(w *httptest.ResponseRecorder, status int, code string)
@@ -39,10 +40,10 @@ func newCategoryHarness(t *testing.T) categoryHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if err = auth.Migrate(ctx, db); err != nil {
+	if err = postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := services(db, nil, nil, defaultSessions)
 	login := func() (uuid.UUID, string) {
 		t.Helper()
 		owner, token := uuid.New(), uuid.NewString()
@@ -107,7 +108,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	if first.Body.String() != second.Body.String() {
 		t.Fatal("creation retry changed the resource")
 	}
-	var made auth.FocusCategory
+	var made focus.Category
 	if err := json.Unmarshal(first.Body.Bytes(), &made); err != nil || made.ID <= 0 {
 		t.Fatalf("the server did not assign a number ID: %s", first.Body)
 	}
@@ -123,7 +124,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Second)
 	session := uuid.NewString()
 	// Syncing a session with another user's category should fail.
-	otherResult, err := svc.Sync(ctx, otherID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	otherResult, err := svc.Focus.Sync(ctx, otherID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: uuid.NewString(), Name: "Reading", CategoryID: &categoryID, StartedAt: start,
 		EndedAt: start.Add(20 * time.Second), DurationSeconds: 60, CompletionReason: "finish_early",
 	}}})
@@ -144,14 +145,14 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	if w := call(http.MethodGet, collection, owner, nil); w.Code != 200 || w.Body.String() != "{\"categories\":[]}\n" {
 		t.Fatalf("unexpected active category list: %s", w.Body)
 	}
-	var listed struct{ Categories []auth.FocusCategory }
+	var listed struct{ Categories []focus.Category }
 	w := call(http.MethodGet, collection+"?includeArchived=true", owner, nil)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Categories) != 1 || listed.Categories[0].ArchivedAt == nil {
 		t.Fatalf("missing archived category: %s", w.Body)
 	}
 
 	// Upload session with the category via Sync.
-	syncResult, err := svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	syncResult, err := svc.Focus.Sync(ctx, ownerID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: session, Name: "Reading", CategoryID: &categoryID, StartedAt: start,
 		EndedAt: start.Add(20 * time.Second), DurationSeconds: 60, CompletionReason: "finish_early",
 	}}})
@@ -164,7 +165,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	firstServerID := syncResult.Sessions[0].ServerID
 
 	// Idempotent replay returns the same server_id.
-	replayResult, err := svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	replayResult, err := svc.Focus.Sync(ctx, ownerID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: session, Name: "Reading", CategoryID: &categoryID, StartedAt: start,
 		EndedAt: start.Add(20 * time.Second), DurationSeconds: 60, CompletionReason: "finish_early",
 	}}})
@@ -176,7 +177,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 	}
 
 	// Overlapping session conflicts.
-	overlapResult, err := svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	overlapResult, err := svc.Focus.Sync(ctx, ownerID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: uuid.NewString(), Name: "Reading", StartedAt: start,
 		EndedAt: start.Add(20 * time.Second), DurationSeconds: 60, CompletionReason: "finish_early",
 	}}})
@@ -187,7 +188,7 @@ func TestFocusCategoriesAndQueuedSessions(t *testing.T) {
 		t.Fatalf("expected SESSION_CONFLICT, got %s", overlapResult.Sessions[0].Status)
 	}
 
-	history, err := svc.FocusHistory(ctx, ownerID.String(), start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), "")
+	history, err := svc.Focus.History(ctx, ownerID.String(), start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), "")
 	if err != nil || len(history.Sessions) != 1 {
 		t.Fatalf("unexpected history: %+v %v", history, err)
 	}
@@ -204,9 +205,9 @@ func TestFocusCategoryColors(t *testing.T) {
 	ctx, call, expect := context.Background(), h.call, h.expect
 	ownerID, owner := h.login()
 	const collection = "/v1/focus-categories"
-	decodeCategory := func(w *httptest.ResponseRecorder) auth.FocusCategory {
+	decodeCategory := func(w *httptest.ResponseRecorder) focus.Category {
 		t.Helper()
-		var c auth.FocusCategory
+		var c focus.Category
 		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil {
 			t.Fatalf("bad category body: %s", w.Body)
 		}
@@ -282,7 +283,7 @@ func TestFocusCategoryColors(t *testing.T) {
 	if err := h.db.QueryRow(ctx, "INSERT INTO focus_categories(owner_int_id,name) VALUES($1,'Legacy') RETURNING server_id", ownerIntID).Scan(&legacyID); err != nil {
 		t.Fatal(err)
 	}
-	var listedCats struct{ Categories []auth.FocusCategory }
+	var listedCats struct{ Categories []focus.Category }
 	w := call(http.MethodGet, collection+"?includeArchived=true", owner, nil)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listedCats) != nil {
 		t.Fatalf("list: %s", w.Body)
@@ -308,17 +309,17 @@ func TestFocusCategoryKeys(t *testing.T) {
 	ownerID, owner := h.login()
 	_, other := h.login()
 	const collection = "/v1/focus-categories"
-	save := func(method, path, token string, body any, status int) auth.FocusCategory {
+	save := func(method, path, token string, body any, status int) focus.Category {
 		t.Helper()
 		w := call(method, path, token, body)
 		expect(w, status, "")
-		var c auth.FocusCategory
+		var c focus.Category
 		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil {
 			t.Fatalf("bad category body: %s", w.Body)
 		}
 		return c
 	}
-	add := func(token, name, color string, status int) auth.FocusCategory {
+	add := func(token, name, color string, status int) focus.Category {
 		t.Helper()
 		body := map[string]string{"name": name}
 		if color != "" {
@@ -326,7 +327,7 @@ func TestFocusCategoryKeys(t *testing.T) {
 		}
 		return save(http.MethodPost, collection, token, body, status)
 	}
-	key := func(c auth.FocusCategory) string {
+	key := func(c focus.Category) string {
 		t.Helper()
 		var key string
 		if err := h.db.QueryRow(ctx, "SELECT key_word FROM focus_categories WHERE server_id=$1", c.ID).Scan(&key); err != nil {

@@ -1,4 +1,4 @@
-package auth
+package postgres
 
 import (
 	"context"
@@ -8,6 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"lockin-api/internal/focus"
+	"lockin-api/internal/metrics"
 )
 
 func TestHistoryUpgrade(t *testing.T) {
@@ -43,7 +46,7 @@ func TestHistoryUpgrade(t *testing.T) {
 	must(err)
 	// Apply migrations 1-9 so all columns exist for the fixture INSERT.
 	// Migrate() will then apply the rest.
-	for index, sql := range []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions} {
+	for index, sql := range migrations[:9] {
 		_, err = db.Exec(ctx, sql)
 		must(err)
 		_, err = db.Exec(ctx, "INSERT INTO schema_versions VALUES($1)", index+1)
@@ -61,11 +64,11 @@ func TestHistoryUpgrade(t *testing.T) {
 	must(Migrate(ctx, db))
 	must(Migrate(ctx, db))
 
-	service := New(db, nil, NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	service := focus.New(NewFocus(db), (*metrics.Product)(nil))
 
 	// After migration 012, the old session survives with owner_int_id backfilled and client_id = old UUID.
 	// Idempotent replay via Sync returns the existing server_id.
-	result, err := service.Sync(ctx, owner.String(), SyncRequest{Sessions: []SyncSession{{
+	result, err := service.Sync(ctx, owner.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: session.String(), Name: "Migrated", StartedAt: start, EndedAt: start.Add(time.Minute),
 		DurationSeconds: 60, CompletionReason: "end",
 	}}})
@@ -76,12 +79,12 @@ func TestHistoryUpgrade(t *testing.T) {
 	migratedServerID := result.Sessions[0].ServerID
 
 	// A new overlapping session is rejected.
-	overlapResult, err := service.Sync(ctx, owner.String(), SyncRequest{Sessions: []SyncSession{{
+	overlapResult, err := service.Sync(ctx, owner.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: uuid.NewString(), Name: "Overlap", StartedAt: start.Add(time.Second), EndedAt: start.Add(time.Second + time.Minute),
 		DurationSeconds: 60, CompletionReason: "end",
 	}}})
 	must(err)
-	if overlapResult.Sessions[0].Status != string(SessionConflict) {
+	if overlapResult.Sessions[0].Status != focus.SessionConflict.Code {
 		t.Fatalf("expected conflict, got %s", overlapResult.Sessions[0].Status)
 	}
 
@@ -96,12 +99,12 @@ func TestHistoryUpgrade(t *testing.T) {
 		VALUES((SELECT int_id FROM users WHERE id=$1),gen_random_uuid(),'Other account',$2,$2,60,'finish_early')`, another, start)
 	must(err)
 	from, to := start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339)
-	page, err := service.FocusHistory(ctx, owner.String(), from, to, "")
+	page, err := service.History(ctx, owner.String(), from, to, "")
 	must(err)
 	if len(page.Sessions) != 100 || page.NextCursor == "" {
 		t.Fatal("missing first page or cursor")
 	}
-	tail, err := service.FocusHistory(ctx, owner.String(), from, to, page.NextCursor)
+	tail, err := service.History(ctx, owner.String(), from, to, page.NextCursor)
 	must(err)
 	if len(tail.Sessions) != 1 || tail.NextCursor != "" {
 		t.Fatal("incorrect final page")

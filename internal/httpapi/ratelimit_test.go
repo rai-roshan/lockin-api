@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"lockin-api/internal/auth"
+	"lockin-api/internal/identity"
 	"lockin-api/internal/ratelimit"
 	"net/http"
 	"net/http/httptest"
@@ -13,18 +15,18 @@ import (
 	"time"
 )
 
-// tokenSessions accepts any token and uses it as the user ID. "bad" has no session.
+// tokenSessions accepts any token and uses its hash as the user ID. "bad" has no session.
 type tokenSessions struct {
-	auth.SessionStore
+	identity.Sessions
 	lookups int
 }
 
-func (s *tokenSessions) Lookup(_ context.Context, token string) (auth.Session, error) {
+func (s *tokenSessions) Find(_ context.Context, tokenHash []byte) (identity.Session, error) {
 	s.lookups++
-	if token == "bad" {
-		return auth.Session{}, auth.ErrNoSession
+	if bad := sha256.Sum256([]byte("bad")); bytes.Equal(tokenHash, bad[:]) {
+		return identity.Session{}, identity.ErrNoSession
 	}
-	return auth.Session{UserID: token, ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return identity.Session{UserID: string(tokenHash), ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
 func (s *tokenSessions) RevokeDevice(context.Context, string, string) error { return nil }
@@ -39,7 +41,7 @@ func (brokenLimiter) Take(context.Context, string) (time.Duration, error) {
 // they stop at 400 before needing one.
 func limited(limits Limits) (*tokenSessions, func(path, token, forwarded string) *httptest.ResponseRecorder) {
 	sessions := &tokenSessions{}
-	handler := New(auth.New(nil, nil, sessions, 0), limits)
+	handler := New(Services{Identity: identity.New(nil, sessions, nil, nil, identity.Config{})}, limits)
 	return sessions, func(path, token, forwarded string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", path, strings.NewReader("{"))
 		if token != "" {

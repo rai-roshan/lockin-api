@@ -15,7 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
+	"lockin-api/internal/postgres"
 )
 
 func TestFocusTransactions(t *testing.T) {
@@ -29,10 +30,10 @@ func TestFocusTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = auth.Migrate(ctx, db); err != nil {
+	if err = postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := services(db, nil, nil, defaultSessions)
 	owner, token := uuid.New(), uuid.NewString()
 	ownerID := owner.String()
 	hash := sha256.Sum256([]byte(token))
@@ -46,8 +47,8 @@ func TestFocusTransactions(t *testing.T) {
 	}
 	// In the past, because the 24-hour session below may not end more than a day ahead.
 	start := time.Now().UTC().AddDate(0, 0, -3).Truncate(time.Second)
-	createSession := func(s time.Time) auth.FocusSession {
-		return auth.FocusSession{
+	createSession := func(s time.Time) focus.Session {
+		return focus.Session{
 			ClientID:         uuid.New(),
 			Name:             "Focus",
 			StartedAt:        s,
@@ -56,8 +57,8 @@ func TestFocusTransactions(t *testing.T) {
 			CompletionReason: "end",
 		}
 	}
-	syncOne := func(s auth.FocusSession) (auth.SyncResult, error) {
-		return svc.Sync(ctx, ownerID, auth.SyncRequest{Sessions: []auth.SyncSession{{
+	syncOne := func(s focus.Session) (focus.SyncResult, error) {
+		return svc.Focus.Sync(ctx, ownerID, focus.SyncRequest{Sessions: []focus.SyncSession{{
 			ClientID:         s.ClientID.String(),
 			Name:             s.Name,
 			CategoryID:       s.CategoryID,
@@ -69,7 +70,7 @@ func TestFocusTransactions(t *testing.T) {
 			MoodSubmittedAt:  s.MoodSubmittedAt,
 		}}})
 	}
-	sessionStatus := func(result auth.SyncResult) string {
+	sessionStatus := func(result focus.SyncResult) string {
 		if len(result.Sessions) != 1 {
 			return "no_result"
 		}
@@ -91,7 +92,7 @@ func TestFocusTransactions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check := func(s auth.FocusSession, want string) {
+	check := func(s focus.Session, want string) {
 		t.Helper()
 		result, err := syncOne(s)
 		if err != nil {
@@ -173,7 +174,7 @@ func TestFocusTransactions(t *testing.T) {
 		return w
 	}
 	w := read(start.Add(30*time.Second), start.Add(time.Minute), token)
-	var page auth.FocusPage
+	var page focus.Page
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Sessions) != 1 || page.Sessions[0].ClientID != firstClientID {
 		t.Fatalf("unexpected overlap history: %d %s", w.Code, w.Body)
 	}
@@ -209,7 +210,7 @@ func TestFocusTransactions(t *testing.T) {
 		}
 	}
 	// Logout revokes the device's session.
-	if err := svc.Logout(ctx, token); err != nil {
+	if err := svc.Identity.Logout(ctx, token); err != nil {
 		t.Fatal(err)
 	}
 	if w = read(start, start.Add(time.Minute), token); w.Code != 401 {
@@ -239,10 +240,10 @@ func TestSyncFeedbackCoSubmit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = auth.Migrate(ctx, db); err != nil {
+	if err = postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := services(db, nil, nil, defaultSessions)
 	owner := uuid.New()
 	ownerID := owner.String()
 	_, err = db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner)
@@ -254,8 +255,8 @@ func TestSyncFeedbackCoSubmit(t *testing.T) {
 
 	// Sync a session with co-submitted feedback and a separate late feedback.
 	lateSession := uuid.NewString()
-	result, err := svc.Sync(ctx, ownerID, auth.SyncRequest{
-		Sessions: []auth.SyncSession{
+	result, err := svc.Focus.Sync(ctx, ownerID, focus.SyncRequest{
+		Sessions: []focus.SyncSession{
 			{
 				ClientID:         clientID,
 				Name:             "Deep Work",
@@ -275,7 +276,7 @@ func TestSyncFeedbackCoSubmit(t *testing.T) {
 				CompletionReason: "end",
 			},
 		},
-		Feedback: []auth.SyncFeedback{
+		Feedback: []focus.SyncFeedback{
 			{SessionClientID: lateSession, Mood: "neutral", SubmittedAt: start.Add(-30 * time.Minute)},
 		},
 	})
@@ -296,7 +297,7 @@ func TestSyncFeedbackCoSubmit(t *testing.T) {
 		}
 	}
 	// Idempotent replay returns the same server_id.
-	replay, err := svc.Sync(ctx, ownerID, auth.SyncRequest{Sessions: []auth.SyncSession{{
+	replay, err := svc.Focus.Sync(ctx, ownerID, focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: clientID, Name: "Deep Work", StartedAt: start, EndedAt: start.Add(time.Hour),
 		DurationSeconds: 3600, CompletionReason: "end",
 	}}})
@@ -307,11 +308,11 @@ func TestSyncFeedbackCoSubmit(t *testing.T) {
 		t.Fatal("replay returned different server_id")
 	}
 	// FEEDBACK_EXISTS for co-submitted session's mood via standalone endpoint.
-	_, _, err = svc.SubmitFeedback(ctx, ownerID, clientID, "neutral", start.Add(time.Hour+2*time.Minute))
-	if !errors.Is(err, auth.FeedbackExists) {
+	_, _, err = svc.Focus.SubmitFeedback(ctx, ownerID, clientID, "neutral", start.Add(time.Hour+2*time.Minute))
+	if !errors.Is(err, focus.FeedbackExists) {
 		t.Fatalf("expected FEEDBACK_EXISTS, got %v", err)
 	}
 }
 
-func strPtr(s string) *string    { return &s }
+func strPtr(s string) *string        { return &s }
 func timePtr(t time.Time) *time.Time { return &t }

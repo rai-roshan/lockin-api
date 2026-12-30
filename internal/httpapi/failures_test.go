@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/identity"
 )
 
 // captureLogs collects log entries until the test ends.
@@ -58,8 +58,8 @@ func TestSignInWhenGoogleKeysAreUnreachable(t *testing.T) {
 	}
 	idToken := part(map[string]string{"alg": "RS256", "kid": "k"}) + "." +
 		part(map[string]any{"iss": "https://accounts.google.com", "aud": "audience", "sub": "1", "exp": time.Now().Add(time.Hour).Unix()}) + ".AAAA"
-	verifier := auth.NewGoogleVerifier(context.Background(), google.URL, "audience")
-	svc := auth.New(h.db, verifier, auth.NewPostgresSessions(h.db, time.Hour), time.Minute)
+	verifier := identity.NewGoogle(context.Background(), google.URL, "audience")
+	svc := services(h.db, verifier, nil, identity.Config{Lifetime: time.Hour, RenewWindow: time.Minute})
 	body, _ := json.Marshal(map[string]string{"googleIdToken": idToken, "installationId": uuid.NewString()})
 	w := httptest.NewRecorder()
 	httpapi.New(svc, httpapi.Limits{}).ServeHTTP(w, httptest.NewRequest("POST", "/v1/auth/google", bytes.NewReader(body)))

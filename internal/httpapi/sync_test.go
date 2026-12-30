@@ -17,8 +17,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/postgres"
 )
 
 func TestSync(t *testing.T) {
@@ -32,10 +33,10 @@ func TestSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = auth.Migrate(ctx, db); err != nil {
+	if err = postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := services(db, nil, nil, defaultSessions)
 	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.json")
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +188,7 @@ func TestSync(t *testing.T) {
 	}
 
 	// Over the cap is rejected whole.
-	big := make([]any, auth.MaxSyncSessions+1)
+	big := make([]any, focus.MaxSyncSessions+1)
 	for i := range big {
 		big[i] = session(uuid.NewString(), start.Add(time.Duration(i)*time.Hour))
 	}

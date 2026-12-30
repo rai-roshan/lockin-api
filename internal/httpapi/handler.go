@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"lockin-api/internal/auth"
+	"lockin-api/internal/fault"
+	"lockin-api/internal/focus"
+	"lockin-api/internal/identity"
 	"lockin-api/internal/ratelimit"
 	"log/slog"
 	"math"
@@ -43,7 +45,7 @@ func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 		if e != nil {
 			status := http.StatusServiceUnavailable
 			code := "SERVICE_UNAVAILABLE"
-			var f auth.Fault
+			var f fault.Fault
 			var limited rateLimited
 			if errors.As(e, &limited) {
 				status = http.StatusTooManyRequests
@@ -51,21 +53,7 @@ func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 				seconds := int(math.Ceil(limited.retryAfter.Seconds()))
 				w.Header().Set("Retry-After", strconv.Itoa(seconds))
 			} else if errors.As(e, &f) {
-				code = string(f)
-				switch f {
-				case auth.Invalid:
-					status = 400
-				case auth.InvalidSession, auth.InvalidCategory, auth.InvalidFeedback:
-					status = 422
-				case auth.CategoryNotFound, auth.SessionNotFound:
-					status = http.StatusNotFound
-				case auth.CategoryConflict, auth.CategoryLimit, auth.SessionConflict, auth.FeedbackExists:
-					status = 409
-				case auth.SyncTooLarge:
-					status = http.StatusRequestEntityTooLarge
-				default:
-					status = 401
-				}
+				status, code = statuses[f.Kind], f.Code
 			}
 			if status == http.StatusServiceUnavailable {
 				logFailure(r, id, e)
@@ -83,6 +71,15 @@ func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 		}
 		json.NewEncoder(w).Encode(result)
 	}
+}
+
+var statuses = map[fault.Kind]int{
+	fault.Malformed:    http.StatusBadRequest,
+	fault.Unauthorized: http.StatusUnauthorized,
+	fault.Invalid:      http.StatusUnprocessableEntity,
+	fault.NotFound:     http.StatusNotFound,
+	fault.Conflict:     http.StatusConflict,
+	fault.TooLarge:     http.StatusRequestEntityTooLarge,
 }
 
 // logFailure records why a request got a 503, under the request ID the caller was given.
@@ -106,9 +103,9 @@ func decode(r *http.Request, v any) error {
 	case err == io.EOF:
 		return nil
 	case errors.As(err, &tooLarge) && tooLarge.Limit == maxSyncBody:
-		return auth.SyncTooLarge
+		return focus.SyncTooLarge
 	}
-	return auth.Invalid
+	return fault.InvalidRequest
 }
 
 func bearer(r *http.Request) (string, bool) {
@@ -119,11 +116,11 @@ func bearer(r *http.Request) (string, bool) {
 	return token, true
 }
 
-func authed(s *auth.Service, limit ratelimit.Limiter, fn func(*http.Request, string) (any, error)) endpoint {
+func authed(s *identity.Service, limit ratelimit.Limiter, fn func(*http.Request, string) (any, error)) endpoint {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
 		token, ok := bearer(r)
 		if !ok {
-			return nil, auth.Unauthorized
+			return nil, fault.InvalidLogin
 		}
 		session, err := s.Authenticate(r.Context(), token)
 		if err != nil {
@@ -140,14 +137,21 @@ func authed(s *auth.Service, limit ratelimit.Limiter, fn func(*http.Request, str
 	}
 }
 
+// Services are what the API makes available over HTTP.
+type Services struct {
+	Identity *identity.Service
+	Focus    *focus.Service
+	Healthy  func(context.Context) error // nil error when the database answers
+}
+
 // New builds the API. Limits are passed in, so where requests are counted is the caller's choice.
-func New(s *auth.Service, limits Limits) http.Handler {
+func New(s Services, limits Limits) http.Handler {
 	m := http.NewServeMux()
 	// Not /healthz: Cloud Run reserves some paths ending in z.
 	m.HandleFunc("GET /health", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if e := s.CheckDatabase(ctx); e != nil {
+		if e := s.Healthy(ctx); e != nil {
 			return nil, e
 		}
 		return map[string]string{"status": "ok"}, nil
@@ -163,35 +167,35 @@ func New(s *auth.Service, limits Limits) http.Handler {
 		if e := decode(r, &b); e != nil {
 			return nil, e
 		}
-		return s.SignIn(r.Context(), b.Token, b.InstallationID)
+		return s.Identity.SignIn(r.Context(), b.Token, b.InstallationID)
 	}))
 	m.HandleFunc("POST /v1/auth/logout", wrap(func(w http.ResponseWriter, r *http.Request) (any, error) {
 		token, ok := bearer(r)
 		if !ok {
-			return nil, auth.Unauthorized
+			return nil, fault.InvalidLogin
 		}
-		return nil, s.Logout(r.Context(), token)
+		return nil, s.Identity.Logout(r.Context(), token)
 	}))
-	m.HandleFunc("GET /v1/me", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
-		return s.Me(r.Context(), userID)
+	m.HandleFunc("GET /v1/me", wrap(authed(s.Identity, limits.User, func(r *http.Request, userID string) (any, error) {
+		return s.Identity.Me(r.Context(), userID)
 	})))
-	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("GET /v1/focus-sessions", wrap(authed(s.Identity, limits.User, func(r *http.Request, userID string) (any, error) {
 		q := r.URL.Query()
-		return s.FocusHistory(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
+		return s.Focus.History(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("cursor"))
 	})))
-	m.HandleFunc("GET /v1/focus-stats", wrap(authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("GET /v1/focus-stats", wrap(authed(s.Identity, limits.User, func(r *http.Request, userID string) (any, error) {
 		q := r.URL.Query()
-		return s.FocusStats(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("tz"))
+		return s.Focus.Stats(r.Context(), userID, q.Get("from"), q.Get("to"), q.Get("tz"))
 	})))
-	m.HandleFunc("POST /v1/sync", wrapSized(maxSyncBody, authed(s, limits.User, func(r *http.Request, userID string) (any, error) {
+	m.HandleFunc("POST /v1/sync", wrapSized(maxSyncBody, authed(s.Identity, limits.User, func(r *http.Request, userID string) (any, error) {
 		if err := take(r.Context(), limits.Sync, userID); err != nil {
 			return nil, err
 		}
-		var req auth.SyncRequest
+		var req focus.SyncRequest
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
-		return s.Sync(r.Context(), userID, req)
+		return s.Focus.Sync(r.Context(), userID, req)
 	})))
 	registerCategoryRoutes(m, s, limits.User)
 	registerFeedbackRoutes(m, s, limits.User)

@@ -18,8 +18,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/postgres"
 )
 
 func TestSessionFeedback(t *testing.T) {
@@ -33,10 +34,10 @@ func TestSessionFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = auth.Migrate(ctx, db); err != nil {
+	if err = postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := services(db, nil, nil, defaultSessions)
 	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.json")
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestSessionFeedback(t *testing.T) {
 	_, other := user()
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	session := uuid.NewString()
-	result, err := svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	result, err := svc.Focus.Sync(ctx, ownerID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: session, Name: "Reading", StartedAt: start, EndedAt: start.Add(10 * time.Minute),
 		DurationSeconds: 600, CompletionReason: "end",
 	}}})
@@ -131,7 +132,7 @@ func TestSessionFeedback(t *testing.T) {
 
 	// History carries the mood only for sessions that have one.
 	plain := uuid.NewString()
-	_, err = svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	_, err = svc.Focus.Sync(ctx, ownerID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: plain, Name: "Reading", StartedAt: start.Add(20 * time.Minute), EndedAt: start.Add(25 * time.Minute),
 		DurationSeconds: 600, CompletionReason: "finish_early",
 	}}})
@@ -156,7 +157,7 @@ func TestSessionFeedback(t *testing.T) {
 	// A phone clock that runs ahead no longer loses the answer.
 	ahead := uuid.NewString()
 	aheadStart := start.Add(-30 * time.Minute)
-	_, err = svc.Sync(ctx, ownerID.String(), auth.SyncRequest{Sessions: []auth.SyncSession{{
+	_, err = svc.Focus.Sync(ctx, ownerID.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: ahead, Name: "Reading", StartedAt: aheadStart, EndedAt: aheadStart.Add(10 * time.Minute),
 		DurationSeconds: 600, CompletionReason: "end",
 	}}})

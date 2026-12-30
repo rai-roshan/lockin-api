@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
 )
 
 func TestDeleteFocusCategory(t *testing.T) {
@@ -22,19 +22,19 @@ func TestDeleteFocusCategory(t *testing.T) {
 	add := func(name string) int64 {
 		t.Helper()
 		w := h.call(http.MethodPost, collection, token, map[string]string{"name": name})
-		var c auth.FocusCategory
+		var c focus.Category
 		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil || c.ID <= 0 {
 			t.Fatalf("add %s: %s", name, w.Body)
 		}
 		return c.ID
 	}
-	session := func(category int64, start time.Time) auth.SyncSession {
-		return auth.SyncSession{ClientID: uuid.NewString(), Name: "S", CategoryID: &category, StartedAt: start,
+	session := func(category int64, start time.Time) focus.SyncSession {
+		return focus.SyncSession{ClientID: uuid.NewString(), Name: "S", CategoryID: &category, StartedAt: start,
 			EndedAt: start.Add(20 * time.Minute), DurationSeconds: 1200, CompletionReason: "end"}
 	}
-	upload := func(want string, sessions ...auth.SyncSession) {
+	upload := func(want string, sessions ...focus.SyncSession) {
 		t.Helper()
-		res, err := h.svc.Sync(ctx, owner.String(), auth.SyncRequest{Sessions: sessions})
+		res, err := h.svc.Focus.Sync(ctx, owner.String(), focus.SyncRequest{Sessions: sessions})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestDeleteFocusCategory(t *testing.T) {
 			t.Fatal(err)
 		}
 		today := time.Now().In(loc).Format(time.DateOnly)
-		res, err := h.svc.FocusStats(ctx, owner.String(), today, today, tz)
+		res, err := h.svc.Focus.Stats(ctx, owner.String(), today, today, tz)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,13 +78,13 @@ func TestDeleteFocusCategory(t *testing.T) {
 		return time.Date(now.Year(), now.Month(), now.Day()-ago, 12, 0, 0, 0, time.UTC)
 	}
 	streak("UTC", 0, 0) // saves the time zone
-	var readingSessions []auth.SyncSession
+	var readingSessions []focus.SyncSession
 	for _, ago := range []int{20, 19, 18, 17, 16, 4, 3, 2, 1} {
 		readingSessions = append(readingSessions, session(reading, noon(ago)))
 	}
 	paused := &readingSessions[len(readingSessions)-1]
 	paused.EndedAt = paused.EndedAt.Add(time.Minute)
-	paused.Breaks = []auth.FocusBreak{{Type: "break", StartedAt: paused.StartedAt.Add(time.Minute), DurationSeconds: 60}}
+	paused.Breaks = []focus.Break{{Type: "break", StartedAt: paused.StartedAt.Add(time.Minute), DurationSeconds: 60}}
 	upload("ok", readingSessions...)
 	upload("ok", session(work, noon(3).Add(time.Hour)))
 	streak("UTC", 4, 5)
@@ -109,7 +109,7 @@ func TestDeleteFocusCategory(t *testing.T) {
 
 	first := h.call(http.MethodDelete, path, token, nil)
 	h.expect(first, 200, "")
-	var deleted auth.FocusCategory
+	var deleted focus.Category
 	if err := json.Unmarshal(first.Body.Bytes(), &deleted); err != nil || deleted.ArchivedAt == nil {
 		t.Fatalf("not archived: %s", first.Body)
 	}

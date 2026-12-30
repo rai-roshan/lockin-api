@@ -19,8 +19,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/identity"
+	"lockin-api/internal/postgres"
 )
 
 func TestAuthenticationContract(t *testing.T) {
@@ -41,15 +42,15 @@ func TestAuthenticationContract(t *testing.T) {
 	db, e := pgxpool.New(ctx, url)
 	check(e)
 	defer db.Close()
-	check(auth.Migrate(ctx, db))
-	check(auth.Migrate(ctx, db))
+	check(postgres.Migrate(ctx, db))
+	check(postgres.Migrate(ctx, db))
 	rsaKey, e := rsa.GenerateKey(rand.Reader, 2048)
 	check(e)
 	const issuer = "https://accounts.google.com"
-	verifier := oidc.NewVerifier(issuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&rsaKey.PublicKey}}, &oidc.Config{ClientID: "test-audience"})
+	verifier := identity.NewGoogleWithKeys(&oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&rsaKey.PublicKey}}, "test-audience")
+	product, totals := countProduct(t)
 	// The session lifetime is below the renewal window, so every protected request rotates the token.
-	s := auth.New(db, verifier, auth.NewPostgresSessions(db, time.Hour), 2*time.Hour)
-	totals := countProduct(t, s)
+	s := services(db, verifier, product, identity.Config{Lifetime: time.Hour, RenewWindow: 2 * time.Hour})
 	srv := httptest.NewServer(httpapi.New(s, httpapi.Limits{}))
 	defer srv.Close()
 

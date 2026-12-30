@@ -1,21 +1,14 @@
-package auth
+package postgres
 
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/text/unicode/norm"
-)
 
-// categoryKey is what makes two category names the same: lowercase, with each run of spaces as one
-// underscore. Other characters stay, so names in any script or emoji keep a meaningful key.
-// After changing it, run the backfill so stored keys follow.
-func categoryKey(name string) string {
-	return strings.Join(strings.Fields(strings.ToLower(norm.NFC.String(name))), "_")
-}
+	"lockin-api/internal/focus"
+)
 
 // CategoryKeyRow is one category as the backfill sees it.
 type CategoryKeyRow struct {
@@ -28,7 +21,7 @@ type CategoryKeyRow struct {
 	Duplicate  bool // another category of the same owner has the same key
 }
 
-// BackfillCategoryKeys brings every stored key in line with categoryKey and returns all categories.
+// BackfillCategoryKeys brings every stored key in line with focus.CategoryKey and returns all categories.
 // It is safe to repeat. If any key would be duplicated it writes nothing and returns an error with
 // the rows. A dry run never writes. It needs migration 016.
 func BackfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) ([]CategoryKeyRow, error) {
@@ -58,7 +51,7 @@ func BackfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) ([
 		if err := row.Scan(&c.OwnerIntID, &c.ID, &c.Name, &c.Archived, &stored); err != nil {
 			return c, err
 		}
-		c.Key = categoryKey(c.Name)
+		c.Key = focus.CategoryKey(c.Name)
 		c.Changed = stored == nil || *stored != c.Key
 		count[ownedKey{c.OwnerIntID, c.Key}]++
 		return c, nil

@@ -1,4 +1,4 @@
-package auth
+package postgres
 
 import (
 	"context"
@@ -8,60 +8,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"lockin-api/internal/fault"
+	"lockin-api/internal/focus"
+	"lockin-api/internal/metrics"
 )
-
-func TestWalkStreak(t *testing.T) {
-	d := func(y, m, day int) time.Time { return civilUTC(y, m, day) }
-	days := []time.Time{d(2024, 1, 1), d(2024, 1, 2), d(2024, 1, 3), d(2024, 1, 5), d(2024, 1, 6)}
-	longest, start, last := walkStreak(days)
-	if longest != 3 {
-		t.Fatalf("longest = %d, want 3", longest)
-	}
-	if !start.Equal(d(2024, 1, 5)) || !last.Equal(d(2024, 1, 6)) {
-		t.Fatalf("current run = %v..%v, want Jan 5..Jan 6", start, last)
-	}
-	if l, s, e := walkStreak(nil); l != 0 || s != nil || e != nil {
-		t.Fatalf("empty = %d,%v,%v, want 0,nil,nil", l, s, e)
-	}
-}
-
-func TestStreakSummaryGrace(t *testing.T) {
-	loc := time.UTC
-	now := time.Now().In(loc)
-	day := func(offset int) time.Time {
-		t := now.AddDate(0, 0, offset)
-		return civilUTC(t.Year(), int(t.Month()), t.Day())
-	}
-
-	// Active today, three-day run -> alive, current 3.
-	start, last := day(-2), day(0)
-	if s := streakSummary(5, &start, &last, loc); s.Current != 3 || s.Best != 5 {
-		t.Fatalf("active today: current=%d best=%d, want 3/5", s.Current, s.Best)
-	}
-	// Last active yesterday -> still alive (midnight grace).
-	start, last = day(-3), day(-1)
-	if s := streakSummary(9, &start, &last, loc); s.Current != 3 {
-		t.Fatalf("active yesterday: current=%d, want 3", s.Current)
-	}
-	// Travelled west: the saved last day is still tomorrow here -> alive.
-	start, last = day(-1), day(1)
-	if s := streakSummary(9, &start, &last, loc); s.Current != 3 {
-		t.Fatalf("active tomorrow: current=%d, want 3", s.Current)
-	}
-	// Last active two days ago -> lapsed, current 0 but best kept.
-	start, last = day(-5), day(-2)
-	s := streakSummary(9, &start, &last, loc)
-	if s.Current != 0 || s.Best != 9 {
-		t.Fatalf("lapsed: current=%d best=%d, want 0/9", s.Current, s.Best)
-	}
-	if s.LastActiveDate == nil || *s.LastActiveDate != last.Format(dateLayout) {
-		t.Fatalf("lastActiveDate = %v, want %s", s.LastActiveDate, last.Format(dateLayout))
-	}
-	// No streak -> zeros, no last date.
-	if s := streakSummary(0, nil, nil, loc); s.Current != 0 || s.Best != 0 || s.LastActiveDate != nil {
-		t.Fatalf("empty streak = %+v", s)
-	}
-}
 
 // testDB spins up an isolated schema with all migrations applied, or skips.
 func testDB(t *testing.T) (context.Context, *pgxpool.Pool) {
@@ -99,9 +50,9 @@ func testDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 	return ctx, db
 }
 
-func TestFocusStats(t *testing.T) {
+func TestStats(t *testing.T) {
 	ctx, db := testDB(t)
-	svc := &Service{db: db}
+	svc := focus.New(NewFocus(db), (*metrics.Product)(nil))
 	const tz = "America/New_York"
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -148,14 +99,14 @@ func TestFocusStats(t *testing.T) {
 	insert(0, 300, 0)
 	insert(0, 400, 0)
 
-	from := now.AddDate(0, 0, -5).Format(dateLayout)
-	to := now.Format(dateLayout)
-	res, err := svc.FocusStats(ctx, owner.String(), from, to, tz)
+	from := now.AddDate(0, 0, -5).Format(time.DateOnly)
+	to := now.Format(time.DateOnly)
+	res, err := svc.Stats(ctx, owner.String(), from, to, tz)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got := map[string]DayStat{}
+	got := map[string]focus.DayStat{}
 	for _, d := range res.Days {
 		got[d.Date] = d
 	}
@@ -164,12 +115,12 @@ func TestFocusStats(t *testing.T) {
 	}
 	wantSec := map[int]int64{-5: 1800, -4: 700, -1: 300, 0: 700}
 	for off, sec := range wantSec {
-		date := now.AddDate(0, 0, off).Format(dateLayout)
+		date := now.AddDate(0, 0, off).Format(time.DateOnly)
 		if got[date].FocusedSeconds != sec {
 			t.Fatalf("%s focusedSeconds = %d, want %d", date, got[date].FocusedSeconds, sec)
 		}
 	}
-	today := now.Format(dateLayout)
+	today := now.Format(time.DateOnly)
 	if got[today].SessionCount != 2 {
 		t.Fatalf("today sessionCount = %d, want 2", got[today].SessionCount)
 	}
@@ -195,23 +146,23 @@ func TestFocusStats(t *testing.T) {
 	if storedTZ != tz || longest != 2 {
 		t.Fatalf("stored tz=%q longest=%d, want %q/2", storedTZ, longest, tz)
 	}
-	if res2, err := svc.FocusStats(ctx, owner.String(), from, to, tz); err != nil || res2.Streak.Best != 2 || res2.Streak.Current != 1 {
+	if res2, err := svc.Stats(ctx, owner.String(), from, to, tz); err != nil || res2.Streak.Best != 2 || res2.Streak.Current != 1 {
 		t.Fatalf("fast-path read: %+v err=%v", res2.Streak, err)
 	}
 
 	// A bad time zone or range is rejected.
-	if _, err := svc.FocusStats(ctx, owner.String(), from, to, "Not/AZone"); err != Invalid {
-		t.Fatalf("bad tz err = %v, want Invalid", err)
+	if _, err := svc.Stats(ctx, owner.String(), from, to, "Not/AZone"); err != fault.InvalidRequest {
+		t.Fatalf("bad tz err = %v, want InvalidRequest", err)
 	}
-	if _, err := svc.FocusStats(ctx, owner.String(), to, from, tz); err != Invalid {
-		t.Fatalf("reversed range err = %v, want Invalid", err)
+	if _, err := svc.Stats(ctx, owner.String(), to, from, tz); err != fault.InvalidRequest {
+		t.Fatalf("reversed range err = %v, want InvalidRequest", err)
 	}
 }
 
 // TestStreakWriteHook checks that a /v1/sync insert maintains the streak row when the zone is known.
 func TestStreakWriteHook(t *testing.T) {
 	ctx, db := testDB(t)
-	svc := New(db, nil, NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := focus.New(NewFocus(db), (*metrics.Product)(nil))
 
 	owner := uuid.New()
 	var ownerIntID int64
@@ -220,7 +171,7 @@ func TestStreakWriteHook(t *testing.T) {
 	}
 
 	started := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
-	res, err := svc.Sync(ctx, owner.String(), SyncRequest{Sessions: []SyncSession{{
+	res, err := svc.Sync(ctx, owner.String(), focus.SyncRequest{Sessions: []focus.SyncSession{{
 		ClientID: uuid.NewString(), Name: "Focus", StartedAt: started, EndedAt: started.Add(600 * time.Second),
 		DurationSeconds: 600, CompletionReason: "end",
 	}}})
@@ -239,7 +190,7 @@ func TestStreakWriteHook(t *testing.T) {
 	if longest != 1 {
 		t.Fatalf("longest = %d, want 1", longest)
 	}
-	if want := started.Format(dateLayout); last.Format(dateLayout) != want {
-		t.Fatalf("streak_last = %s, want %s", last.Format(dateLayout), want)
+	if want := started.Format(time.DateOnly); last.Format(time.DateOnly) != want {
+		t.Fatalf("streak_last = %s, want %s", last.Format(time.DateOnly), want)
 	}
 }
