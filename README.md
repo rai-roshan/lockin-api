@@ -66,9 +66,10 @@ The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Termina
 5. Logout runs after sync: upload any queued sessions and check-ins first, then `POST /v1/auth/logout` with the bearer token, which revokes every session for the device. A repeat against an already-revoked session is also 204. Offline, clear local state and resend the logout on reconnect.
 
 ## Backend boundaries
-cmd/api assembles configuration and trusted dependencies. The rest is in `internal/`:
+`cmd/api` only reads the settings and connects the parts. The rest is in `internal/`:
 
-- `httpapi` translates requests, errors and correlation IDs, signs requests in and applies the rate limits.
+- `httpapi` turns requests into calls on the services, and results and errors into responses. `api.go` lists every route with the middleware around it; to add one, write its method and add a line there.
+- `config` reads the environment variables.
 - `identity` signs people in with Google and keeps their device sessions. The fixed Google issuer and the unique Google subject identify an account.
 - `focus` holds the rules for sessions, breaks, moods, categories and streaks.
 - `postgres` holds all SQL and the migrations. It implements the store interfaces that `identity` and `focus` define, so those two know nothing about API requests or SQL, and their rules are tested without a database.
@@ -89,7 +90,7 @@ Each limit allows a burst of its full size and refills evenly over a minute. The
 | Upload | `POST /v1/sync`, on top of the user limit | user, across devices | 10 |
 | Overall | every request | client IP | 300 |
 
-A refused request gets 429 `RATE_LIMITED` with `Retry-After` in seconds, and does not count against the limit. The client IP is the last `X-Forwarded-For` entry, which is the one Cloud Run adds. Putting a load balancer in front changes which entry is right, so update `clientIP` in `internal/httpapi/ratelimit.go` with it.
+A refused request gets 429 `RATE_LIMITED` with `Retry-After` in seconds, and does not count against the limit. The client IP is the last `X-Forwarded-For` entry, which is the one Cloud Run adds. Putting a load balancer in front changes which entry is right, so update `clientIP` in `internal/httpapi/middleware.go` with it.
 
 Other limits keep one account from filling the database or slowing everyone down: 200 breaks per session, 512 KB per upload (a full batch with the most breaks fits), 200 categories (1,000 counting deleted ones), and one write at a time per user. A connection stops a query after 9 seconds and a wait for a lock after 3, and the pool holds 6 connections (`LimitWaits`).
 
