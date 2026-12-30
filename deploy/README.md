@@ -20,7 +20,7 @@ iPhone -> https://lockin-api-649224919277.asia-south1.run.app (Cloud Run, manage
 | Deploy service account | `lockin-deployer@lock-in-app-517807.iam.gserviceaccount.com` |
 | Backup service account | `lockin-backup@lock-in-app-517807.iam.gserviceaccount.com` |
 | Workload Identity provider | `projects/649224919277/locations/global/workloadIdentityPools/github/providers/lockin-api` (only `rai-roshan/lockin-api`) |
-| Secrets | `lockin-database-url`, `lockin-grafana-otlp-headers` |
+| Secrets | `lockin-database-url`, `lockin-grafana-otlp-headers`, and `lockin-database-ca` once [set up](#check-the-database-server) |
 | Backup bucket | `gs://lock-in-app-517807-lockin-backups` (30-day retention) |
 | Budget | `lock-in-app-517807-budget` (billing account is in INR), alerts at 50/90/100% |
 
@@ -94,6 +94,16 @@ pg_restore --no-owner --clean --if-exists --single-transaction --exit-on-error \
 This replaces the current data, and either completes or changes nothing. Don't
 restore as an admin role: the tables would then belong to that role and the API
 would lose access to them.
+
+## Read the logs
+
+On Cloud Run each entry is JSON with a severity. A request that failed with a 503 logs its cause
+with the `requestId` from the response, so search for that ID in Logs Explorer, or list the latest:
+
+```sh
+gcloud logging read 'resource.labels.service_name="lockin-api" severity>=WARNING' \
+  --project lock-in-app-517807 --freshness=1d --limit=20
+```
 
 ## Check the database server
 
