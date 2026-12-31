@@ -2,7 +2,10 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +159,98 @@ func TestStats(t *testing.T) {
 	}
 	if _, err := svc.Stats(ctx, owner.String(), to, from, tz); err != fault.InvalidRequest {
 		t.Fatalf("reversed range err = %v, want InvalidRequest", err)
+	}
+}
+
+// TestFocusStatsCategories checks the totals per category over a week, in a zone where the week's edges
+// fall on other UTC days.
+func TestFocusStatsCategories(t *testing.T) {
+	ctx, db := testDB(t)
+	svc := focus.New(NewFocus(db), (*metrics.Product)(nil))
+	const tz = "Asia/Kolkata"
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := func() (id uuid.UUID, intID int64) {
+		t.Helper()
+		id = uuid.New()
+		if err := db.QueryRow(ctx, "INSERT INTO users(id) VALUES($1) RETURNING int_id", id).Scan(&intID); err != nil {
+			t.Fatal(err)
+		}
+		return id, intID
+	}
+	category := func(owner int64, name string) *int64 {
+		t.Helper()
+		var id int64
+		if err := db.QueryRow(ctx, "INSERT INTO focus_categories(owner_int_id,name) VALUES($1,$2) RETURNING server_id", owner, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return &id
+	}
+	insert := func(owner int64, category *int64, name string, start time.Time, focused, breakSeconds int) {
+		t.Helper()
+		var id int64
+		if err := db.QueryRow(ctx, `INSERT INTO focus_sessions(owner_int_id,client_id,name,started_at,ended_at,duration_seconds,completion_reason,category_server_id)
+			VALUES($1,$2,$3,$4,$5,$6,'end',$7) RETURNING server_id`, owner, uuid.New(), name, start.UTC(),
+			start.Add(time.Duration(focused+breakSeconds)*time.Second).UTC(), focused, category).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if breakSeconds > 0 {
+			if _, err := db.Exec(ctx, `INSERT INTO focus_session_metadata(focus_session_id,type,start_time,duration_seconds)
+				VALUES($1,'break',$2,$3)`, id, start.Add(time.Minute).UTC(), breakSeconds); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, loc) }
+
+	owner, ownerID := user()
+	_, otherID := user()
+	office, study := category(ownerID, "Office"), category(ownerID, "Study")
+	insert(ownerID, office, "Old name", at(7, 0, 5), 1800, 0)  // the first minutes of Monday
+	insert(ownerID, office, "Office", at(9, 12, 0), 1200, 300) // a break doesn't count
+	insert(ownerID, study, "Study", at(9, 15, 0), 3600, 0)     // the most time, though started later
+	insert(ownerID, nil, "Reading", at(13, 23, 55), 900, 0)    // the last minutes of Sunday
+	insert(ownerID, nil, "Reading", at(8, 9, 0), 60, 0)        // same name, so the same group
+	insert(ownerID, nil, "Office", at(8, 10, 0), 60, 0)        // a name alone doesn't join a category
+	insert(ownerID, study, "Study", at(6, 23, 55), 5000, 0)    // the week before
+	insert(ownerID, study, "Study", at(14, 0, 0), 5000, 0)     // the week after
+	insert(otherID, category(otherID, "Office"), "Office", at(9, 9, 0), 5000, 0)
+
+	stats, err := svc.Stats(ctx, owner.String(), "2026-12-07", "2026-12-13", tz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []focus.CategoryStat{
+		{CategoryID: study, Name: "Study", FocusedSeconds: 3600, SessionCount: 1},
+		{CategoryID: office, Name: "Office", FocusedSeconds: 3000, SessionCount: 2},
+		{CategoryID: nil, Name: "Reading", FocusedSeconds: 960, SessionCount: 2},
+		{CategoryID: nil, Name: "Office", FocusedSeconds: 60, SessionCount: 1},
+	}
+	if !reflect.DeepEqual(stats.Categories, want) {
+		t.Fatalf("categories = %+v, want %+v", stats.Categories, want)
+	}
+	wantDays := []focus.DayStat{{Date: "2026-12-07", FocusedSeconds: 1800, SessionCount: 1}, {Date: "2026-12-08", FocusedSeconds: 120, SessionCount: 2}, {Date: "2026-12-09", FocusedSeconds: 4800, SessionCount: 2}, {Date: "2026-12-13", FocusedSeconds: 900, SessionCount: 1}}
+	if !reflect.DeepEqual(stats.Days, wantDays) {
+		t.Fatalf("days = %+v, want %+v", stats.Days, wantDays)
+	}
+
+	// A renamed category shows its new name for every session.
+	if _, err := db.Exec(ctx, "UPDATE focus_categories SET name='Work' WHERE server_id=$1", *office); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err = svc.Stats(ctx, owner.String(), "2026-12-07", "2026-12-13", tz); err != nil || stats.Categories[1].Name != "Work" {
+		t.Fatalf("after rename: %+v err=%v", stats.Categories, err)
+	}
+
+	// A week without sessions is an empty list, not null.
+	stats, err = svc.Stats(ctx, owner.String(), "2026-11-02", "2026-11-08", tz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := json.Marshal(stats); !strings.Contains(string(body), `"days":[],"categories":[]`) {
+		t.Fatalf("empty week = %s", body)
 	}
 }
 
