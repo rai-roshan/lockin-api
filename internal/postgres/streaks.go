@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,31 +17,66 @@ import (
 const breakJoin = `LEFT JOIN LATERAL (SELECT SUM(duration_seconds) AS sec
 	FROM focus_session_metadata WHERE type='break' AND focus_session_id=f.server_id) b ON true`
 
-// DailyTotals sums focused seconds (session span minus its breaks) per local day, bounding
-// started_at by the UTC span of the local range so the (owner, started_at) index serves it.
-func (f Focus) DailyTotals(ctx context.Context, userID, zone, from, to string) ([]focus.DayStat, error) {
-	rows, err := f.db.Query(ctx, `-- name: stats_daily
+// Totals sums focused seconds (session span minus its breaks) per local day, and per category with
+// the most time first. One query serves both, bounding started_at by the UTC span of the local range so
+// the existing (owner, started_at) index serves it.
+func (f Focus) Totals(ctx context.Context, userID, zone, from, to string) ([]focus.DayStat, []focus.CategoryStat, error) {
+	rows, err := f.db.Query(ctx, `-- name: stats_totals
 		SELECT to_char((f.started_at AT TIME ZONE $2)::date, 'YYYY-MM-DD') AS d,
+		       f.category_server_id, COALESCE(c.name, f.name) AS name,
 		       SUM(EXTRACT(EPOCH FROM (f.ended_at - f.started_at)) - COALESCE(b.sec, 0))::bigint AS sec,
 		       COUNT(*) AS cnt
-		FROM focus_sessions f `+breakJoin+`
+		FROM focus_sessions f
+		LEFT JOIN focus_categories c ON c.owner_int_id=f.owner_int_id AND c.server_id=f.category_server_id
+		`+breakJoin+`
 		WHERE f.owner_int_id = (SELECT int_id FROM users WHERE id=$1)
 		  AND f.started_at >= ($3::timestamp AT TIME ZONE $2)
 		  AND f.started_at <  (($4::date + 1)::timestamp AT TIME ZONE $2)
-		GROUP BY 1 ORDER BY 1`, userID, zone, from, to)
+		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, userID, zone, from, to)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	days := make([]focus.DayStat, 0)
-	for rows.Next() {
-		var d focus.DayStat
-		if err := rows.Scan(&d.Date, &d.FocusedSeconds, &d.SessionCount); err != nil {
-			return nil, err
-		}
-		days = append(days, d)
+
+	type key struct {
+		id   int64 // 0 without a category
+		name string
 	}
-	return days, rows.Err()
+	days := make([]focus.DayStat, 0)
+	categories := make([]focus.CategoryStat, 0)
+	index := map[key]int{}
+	for rows.Next() {
+		var date string
+		var c focus.CategoryStat
+		if err := rows.Scan(&date, &c.CategoryID, &c.Name, &c.FocusedSeconds, &c.SessionCount); err != nil {
+			return nil, nil, err
+		}
+		if len(days) == 0 || days[len(days)-1].Date != date {
+			days = append(days, focus.DayStat{Date: date})
+		}
+		day := &days[len(days)-1]
+		day.FocusedSeconds += c.FocusedSeconds
+		day.SessionCount += c.SessionCount
+
+		k := key{name: c.Name}
+		if c.CategoryID != nil {
+			k.id = *c.CategoryID
+		}
+		if i, ok := index[k]; ok {
+			categories[i].FocusedSeconds += c.FocusedSeconds
+			categories[i].SessionCount += c.SessionCount
+		} else {
+			index[k] = len(categories)
+			categories = append(categories, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	sort.SliceStable(categories, func(i, j int) bool {
+		return categories[i].FocusedSeconds > categories[j].FocusedSeconds
+	})
+	return days, categories, nil
 }
 
 func (f Focus) Streak(ctx context.Context, userID string) (string, *focus.Streak, error) {

@@ -22,7 +22,8 @@ type Store interface {
 	// Sessions returns a page of sessions without breaks and extra time; AddBreaks fills those in.
 	Sessions(ctx context.Context, userID string, page PageQuery) ([]Summary, error)
 	AddBreaks(ctx context.Context, sessions []Summary) error
-	DailyTotals(ctx context.Context, userID, zone, from, to string) ([]DayStat, error)
+	// Totals sums focused time per day, and per category with the most time first.
+	Totals(ctx context.Context, userID, zone, from, to string) ([]DayStat, []CategoryStat, error)
 	// Streak returns the time zone the saved streak was counted in, and the streak. Either can be
 	// empty.
 	Streak(ctx context.Context, userID string) (zone string, saved *Streak, err error)

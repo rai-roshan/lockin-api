@@ -17,13 +17,24 @@ type DayStat struct {
 	SessionCount   int    `json:"sessionCount"`
 }
 
-// Stats holds per-day totals over the range asked for, and the streak.
-type Stats struct {
-	Days   []DayStat     `json:"days"`
-	Streak StreakSummary `json:"streak"`
+// CategoryStat is one category's focused time over the whole range. Sessions without a category are
+// grouped by their own name, with no ID.
+type CategoryStat struct {
+	CategoryID     *int64 `json:"categoryId"`
+	Name           string `json:"name"`
+	FocusedSeconds int64  `json:"focusedSeconds"`
+	SessionCount   int    `json:"sessionCount"`
 }
 
-// Stats returns per-day focused totals from one calendar date to another in zone, and the streak.
+// Stats holds totals per day and per category over the range asked for, and the streak.
+type Stats struct {
+	Days       []DayStat      `json:"days"`
+	Categories []CategoryStat `json:"categories"`
+	Streak     StreakSummary  `json:"streak"`
+}
+
+// Stats returns focused totals per day and per category from one calendar date to another in zone,
+// and the streak.
 func (s *Service) Stats(ctx context.Context, userID, from, to, zone string) (Stats, error) {
 	loc, err := time.LoadLocation(zone)
 	// Go resolves "Local" to the server's own zone, which PostgreSQL doesn't know.
@@ -39,8 +50,8 @@ func (s *Service) Stats(ctx context.Context, userID, from, to, zone string) (Sta
 	if err != nil {
 		return Stats{}, err
 	}
-	days, err := s.store.DailyTotals(ctx, userID, zone, from, to)
-	return Stats{Days: days, Streak: streak.summary(loc)}, err
+	days, categories, err := s.store.Totals(ctx, userID, zone, from, to)
+	return Stats{Days: days, Categories: categories, Streak: streak.summary(loc)}, err
 }
 
 // streak returns the saved streak. It counts again only when there is none yet, or when it was
