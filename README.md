@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for sign-in, completed focus sessions, categories and streaks. The HTTP contract is [OpenAPI 0.20.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for sign-in, completed focus sessions, categories and streaks. The HTTP contract is [OpenAPI 0.21.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 Authentication: Google OpenID Connect establishes identity; the API then issues one opaque session token per device, checks it in PostgreSQL on every request, and deletes it on logout. A session lives 90 days and is replaced by a fresh token through response headers when it is within 10 days of expiry. Renewing keeps one sign-in alive for at most a year.
 
