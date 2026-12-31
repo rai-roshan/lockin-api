@@ -1,4 +1,4 @@
-package auth
+package postgres
 
 import (
 	"context"
@@ -8,24 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-func TestCategoryKey(t *testing.T) {
-	for name, want := range map[string]string{
-		"Deep Work":            "deep_work",
-		"  deep \u00a0  WORK ": "deep_work",
-		"deep_work":            "deep_work",
-		"Deep-Work":            "deep-work",
-		"🏃 Run":                "🏃_run",
-		"ДИЗАЙН код":           "дизайн_код",
-		"読書\u3000時間":           "読書_時間",
-		"CAFÉ":                 "café",
-		"Cafe\u0301":           "café",
-	} {
-		if got := categoryKey(name); got != want {
-			t.Errorf("categoryKey(%q) = %q, want %q", name, got, want)
-		}
-	}
-}
 
 func TestBackfillCategoryKeys(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")

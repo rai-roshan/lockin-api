@@ -13,20 +13,21 @@ import (
 	sdk "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
+	"lockin-api/internal/identity"
 	"lockin-api/internal/metrics"
+	"lockin-api/internal/postgres"
 )
 
-// countProduct makes svc count, and returns a function that reads the totals by name and label.
-func countProduct(t *testing.T, svc *auth.Service) func() map[string]float64 {
+// countProduct returns counters, and a function that reads the totals by name and label.
+func countProduct(t *testing.T) (*metrics.Product, func() map[string]float64) {
 	t.Helper()
 	reader := sdk.NewManualReader()
 	product, err := metrics.NewProduct(sdk.NewMeterProvider(sdk.WithReader(reader)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.CountProduct(product)
-	return func() map[string]float64 {
+	return product, func() map[string]float64 {
 		t.Helper()
 		var all metricdata.ResourceMetrics
 		if err := reader.Collect(context.Background(), &all); err != nil {
@@ -65,20 +66,20 @@ func TestSyncCountsNewSessionsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = auth.Migrate(ctx, db); err != nil {
+	if err = postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, time.Hour), 0)
-	totals := countProduct(t, svc)
+	product, totals := countProduct(t)
+	svc := services(db, nil, product, identity.Config{Lifetime: time.Hour, RenewWindow: 0})
 	owner := uuid.NewString()
 	if _, err := db.Exec(ctx, "INSERT INTO users(id) VALUES($1)", owner); err != nil {
 		t.Fatal(err)
 	}
-	deep, _, err := svc.CreateFocusCategory(ctx, owner, "Deep  Work", "")
+	deep, _, err := svc.Focus.CreateCategory(ctx, owner, "Deep  Work", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, _, err := svc.CreateFocusCategory(ctx, owner, "Old One", "")
+	old, _, err := svc.Focus.CreateCategory(ctx, owner, "Old One", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,16 +88,16 @@ func TestSyncCountsNewSessionsOnce(t *testing.T) {
 	}
 
 	start := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Hour)
-	session := func(hour int, category *int64, length time.Duration, reason string) auth.SyncSession {
+	session := func(hour int, category *int64, length time.Duration, reason string) focus.SyncSession {
 		begin := start.Add(time.Duration(hour) * time.Hour)
-		return auth.SyncSession{ClientID: uuid.NewString(), Name: "Focus", CategoryID: category, StartedAt: begin,
+		return focus.SyncSession{ClientID: uuid.NewString(), Name: "Focus", CategoryID: category, StartedAt: begin,
 			EndedAt: begin.Add(length), DurationSeconds: 600, CompletionReason: reason}
 	}
 	withBreak := session(0, &deep.ID, 15*time.Minute, "end")
-	withBreak.Breaks = []auth.FocusBreak{{Type: "break", StartedAt: start.Add(time.Minute), DurationSeconds: 300}}
+	withBreak.Breaks = []focus.Break{{Type: "break", StartedAt: start.Add(time.Minute), DurationSeconds: 300}}
 	early := session(1, &deep.ID, 2*time.Minute, "finish_early")
 	stranger := int64(999999999)
-	request := auth.SyncRequest{Sessions: []auth.SyncSession{
+	request := focus.SyncRequest{Sessions: []focus.SyncSession{
 		withBreak,
 		early,
 		session(2, nil, 10*time.Minute, "end"),
@@ -114,7 +115,7 @@ func TestSyncCountsNewSessionsOnce(t *testing.T) {
 		"lockin.focus{}": 600 + 120 + 600 + 600,
 	}
 	for _, attempt := range []string{"first upload", "repeated upload"} {
-		result, err := svc.Sync(ctx, owner, request)
+		result, err := svc.Focus.Sync(ctx, owner, request)
 		if err != nil {
 			t.Fatal(err)
 		}

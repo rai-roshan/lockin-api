@@ -18,8 +18,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lockin-api/internal/auth"
+	"lockin-api/internal/focus"
 	"lockin-api/internal/httpapi"
+	"lockin-api/internal/postgres"
 )
 
 func TestBreaks(t *testing.T) {
@@ -37,7 +38,7 @@ func TestBreaks(t *testing.T) {
 	db, err := pgxpool.New(ctx, databaseURL)
 	must(err)
 	defer db.Close()
-	must(auth.Migrate(ctx, db))
+	must(postgres.Migrate(ctx, db))
 	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.json")
 	must(err)
 	spec.Servers = nil
@@ -49,7 +50,7 @@ func TestBreaks(t *testing.T) {
 	must(err)
 	_, err = db.Exec(ctx, "INSERT INTO sessions(user_id,installation_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '90 days')", owner, uuid.New(), hash[:])
 	must(err)
-	svc := auth.New(db, nil, auth.NewPostgresSessions(db, 90*24*time.Hour), 10*24*time.Hour)
+	svc := services(db, nil, nil, defaultSessions)
 	handler := httpapi.New(svc, httpapi.Limits{})
 
 	// Both the request and the response have to match the published contract.
@@ -78,33 +79,33 @@ func TestBreaks(t *testing.T) {
 			Status: w.Code, Header: w.Header(), Body: io.NopCloser(bytes.NewReader(w.Body.Bytes()))}))
 		must(json.Unmarshal(w.Body.Bytes(), out))
 	}
-	upload := func(sessions ...auth.SyncSession) []auth.SyncSessionResult {
+	upload := func(sessions ...focus.SyncSession) []focus.SyncSessionResult {
 		t.Helper()
-		var result auth.SyncResult
+		var result focus.SyncResult
 		call("POST", "/v1/sync", map[string]any{"sessions": sessions}, &result)
 		return result.Sessions
 	}
-	history := func(from, to time.Time) map[string]auth.FocusSummary {
+	history := func(from, to time.Time) map[string]focus.Summary {
 		t.Helper()
-		var page auth.FocusPage
+		var page focus.Page
 		query := url.Values{"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}}
 		call("GET", "/v1/focus-sessions?"+query.Encode(), nil, &page)
-		found := map[string]auth.FocusSummary{}
+		found := map[string]focus.Summary{}
 		for _, s := range page.Sessions {
 			found[s.ClientID.String()] = s
 		}
 		return found
 	}
-	session := func(start time.Time, planned int64, breaks ...auth.FocusBreak) auth.SyncSession {
+	session := func(start time.Time, planned int64, breaks ...focus.Break) focus.SyncSession {
 		end := start.Add(time.Duration(planned) * time.Second)
 		for _, b := range breaks {
 			end = end.Add(time.Duration(b.DurationSeconds) * time.Second)
 		}
-		return auth.SyncSession{ClientID: uuid.NewString(), Name: "Focus", StartedAt: start, EndedAt: end,
+		return focus.SyncSession{ClientID: uuid.NewString(), Name: "Focus", StartedAt: start, EndedAt: end,
 			DurationSeconds: planned, CompletionReason: "end", Breaks: breaks}
 	}
-	rest := func(start time.Time, seconds int64) auth.FocusBreak {
-		return auth.FocusBreak{Type: "break", StartedAt: start, DurationSeconds: seconds}
+	rest := func(start time.Time, seconds int64) focus.Break {
+		return focus.Break{Type: "break", StartedAt: start, DurationSeconds: seconds}
 	}
 	day := time.Now().UTC().Truncate(time.Second).Add(-10 * 24 * time.Hour)
 
@@ -164,7 +165,7 @@ func TestBreaks(t *testing.T) {
 	if kind != "extended" || !from.Equal(extra.Add(15*time.Minute)) || seconds != 17*60 {
 		t.Fatalf("stored extra time: %s %s %d", kind, from, seconds)
 	}
-	var stats auth.StatsResult
+	var stats focus.Stats
 	date := extra.Format("2006-01-02")
 	call("GET", "/v1/focus-stats?"+url.Values{"from": {date}, "to": {date}, "tz": {"UTC"}}.Encode(), nil, &stats)
 	if len(stats.Days) != 1 || stats.Days[0].FocusedSeconds != 27*60 {
@@ -185,10 +186,10 @@ func TestBreaks(t *testing.T) {
 	}
 
 	// A full batch of sessions with many breaks fits in one upload.
-	batch := make([]auth.SyncSession, auth.MaxSyncSessions)
+	batch := make([]focus.SyncSession, focus.MaxSyncSessions)
 	for i := range batch {
 		start := day.Add(time.Duration(24+i) * time.Hour)
-		breaks := make([]auth.FocusBreak, 200)
+		breaks := make([]focus.Break, 200)
 		for j := range breaks {
 			breaks[j] = rest(start.Add(time.Duration(j*2)*time.Second), 1)
 		}
