@@ -1,5 +1,5 @@
 # LOCK IN API
-Go service for authentication and completed focus sessions. The HTTP contract is [OpenAPI 0.21.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
+Go service for sign-in, completed focus sessions, categories and streaks. The HTTP contract is [OpenAPI 0.21.0](api/openapi.json). See [wire examples](api/examples/signin.json) for field names, headers and nullable profile values. Token strings in the examples are placeholders.
 
 Authentication: Google OpenID Connect establishes identity; the API then issues one opaque session token per device, checks it in PostgreSQL on every request, and deletes it on logout. A session lives 90 days and is replaced by a fresh token through response headers when it is within 10 days of expiry. Renewing keeps one sign-in alive for at most a year.
 
@@ -22,9 +22,9 @@ placeholder Google audience is enough for this check.
 |---|---|
 | `just api` | Builds the Go image and starts the API with its database dependency. |
 | `just postgres` | Pulls PostgreSQL 17, starts it, and waits for readiness. |
-| `just seed` | Applies the versioned auth schema, including `users`, in a one-off container. Safe to rerun. Create user records through sign-in. |
+| `just seed` | Applies the migrations in a one-off container. Safe to rerun. Create user records through sign-in. |
 | `just setup` | Runs database startup, migration, API deployment, and the HTTP smoke test. |
-| `just test` | Runs the Go tests with the race detector against a separate `lockin_test` database. Needs Go 1.26+. CI runs them on pull requests too. |
+| `just test` | Runs the Go tests with the race detector against a separate `lockin_test` database. Needs Go 1.26 or later, which downloads the version in `go.mod`. CI runs them on pull requests too. |
 | `just down` | Stops and removes the stack containers while retaining the PostgreSQL volume. |
 
 `just env` creates an ignored `.env` from `.env.example` with a random
@@ -48,7 +48,7 @@ For iPhone testing, expose the loopback API through a reachable HTTPS proxy.
 Leave both host bindings on loopback for this local stack.
 
 ## Run Go directly
-Install Go 1.26+ and start PostgreSQL 17. Create a dedicated database and configure a role that can create tables. From the repository root:
+Install Go 1.26 or later, which downloads the version in `go.mod`, and start PostgreSQL 17. Create a dedicated database and configure a role that can create tables. From the repository root:
 
 ```sh
 export DATABASE_URL='postgres://localhost/lockin?sslmode=disable'
@@ -56,7 +56,15 @@ export GOOGLE_AUDIENCE='YOUR_BACKEND_CLIENT_ID.apps.googleusercontent.com'
 go run ./cmd/api
 ```
 
-The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Terminate HTTPS in front of it for iPhone testing. Versioned migrations run transactionally on startup under a database lock. Set TEST_DATABASE_URL to a dedicated test database before running `go test -race ./...`. The integration suite generates its own signing keys and uses a real HTTP server and PostgreSQL. Production trusts Google’s RS256 keys.
+| Variable | Meaning |
+| --- | --- |
+| `DATABASE_URL` | the database; PostgreSQL's own `PGHOST` and the like work too |
+| `DATABASE_CA_CERT` | the certificate that must have signed the database server's, in PEM form; optional |
+| `GOOGLE_AUDIENCE` | the OAuth client ID that sign-in tokens must be issued for |
+| `LISTEN_ADDR` | where to listen, `127.0.0.1:8080` by default |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | where to send metrics; optional |
+
+Terminate HTTPS in front of it for iPhone testing. Versioned migrations run transactionally on startup under a database lock. Set TEST_DATABASE_URL to a dedicated test database before running `go test -race ./...`. The integration suite generates its own signing keys and uses a real HTTP server and PostgreSQL. Production trusts Google’s RS256 keys.
 
 ## iOS integration
 1. Generate an installation UUID once and keep it in the Keychain. Run Google's native sign-in with the backend OAuth client ID as audience, requesting openid, profile and email. No challenge step and no signing key.
@@ -65,20 +73,37 @@ The service listens on 127.0.0.1:8080 by default (override LISTEN_ADDR). Termina
 4. A revoked, unknown or expired session returns 401 `INVALID_LOGIN`. Clear the stored session and show sign-in, optionally first trying `GIDSignIn.restorePreviousSignIn()` to obtain a fresh Google token silently. A 503 or transport failure keeps the session and is retried.
 5. Logout runs after sync: upload any queued sessions and check-ins first, then `POST /v1/auth/logout` with the bearer token, which revokes every session for the device. A repeat against an already-revoked session is also 204. Offline, clear local state and resend the logout on reconnect.
 
-## Backend boundaries
-`cmd/api` only reads the settings and connects the parts. The rest is in `internal/`:
+## Code layout
 
-- `httpapi` turns requests into calls on the services, and results and errors into responses. `api.go` lists every route with the middleware around it; to add one, write its method and add a line there.
-- `config` reads the environment variables.
-- `identity` signs people in with Google and keeps their device sessions. The fixed Google issuer and the unique Google subject identify an account.
-- `focus` holds the rules for sessions, breaks, moods, categories and streaks.
-- `postgres` holds all SQL and the migrations. It implements the store interfaces that `identity` and `focus` define, so those two know nothing about API requests or SQL, and their rules are tested without a database.
-- `fault` holds the errors a caller can act on. Each has a kind, which decides the HTTP status.
-- `metrics` and `ratelimit` stand alone.
+```
+cmd/api ──> config            settings from environment variables
+   │
+   ├──> httpapi ──> identity  sign-in and device sessions
+   │        └─────> focus     sessions, breaks, moods, categories, streaks
+   │                  ▲
+   └──> postgres ─────┘       all SQL; implements the stores that identity and focus define
+```
 
-Session tokens are looked up by their SHA-256 digest; stores never see a token. To add a migration, add the next numbered file to `internal/postgres/migrations`. Expired sessions are deleted at each sign-in, because Cloud Run stops idle instances before a daily timer would fire. A request that fails with 503 logs its cause with the `requestId` the caller got; on Cloud Run, search the logs for that ID. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 7 seconds to finish, sends the last metrics and exits. Keep credentials and request bodies out of proxy logs.
+- `cmd/api` only reads the settings and connects the parts.
+- `httpapi` turns requests into calls on the services, and results and errors into responses. `api.go` lists every route with the middleware around it.
+- `identity` and `focus` hold the rules. They know nothing about API requests or SQL, so their rules are tested without a database.
+- `postgres` holds all SQL and the migrations. It implements the store interfaces in `identity/store.go` and `focus/store.go`.
+- `fault` holds the errors a caller can act on. Each has a code that clients see, and a kind that decides the HTTP status. Any other error is a 503 and is logged.
+- `ratelimit` and `metrics` know nothing about focus sessions or accounts, except the product counters in `metrics/product.go`.
 
-Tests use synthetic identity tokens. Configured iOS and backend client IDs must be checked during the iPhone integration milestone.
+| To add | Change |
+| --- | --- |
+| an endpoint | a method in `httpapi`, its line in `api.go`, and `api/openapi.json` |
+| a rule | `focus` or `identity`; a new refusal is a `fault.New` beside it |
+| a query | the store interface in `focus` or `identity`, and its method in `postgres` |
+| a write of focus data | a method on `focus.Tx`, called inside `InOwnerTx`, so one user's writes never overlap |
+| a table or column | the next numbered file in `internal/postgres/migrations` |
+| a sign-in provider | an `identity.Verifier`. `identity.Service` holds one verifier, for Google, so it needs a second one and a route |
+| a limit shared by instances | a `ratelimit.Limiter` |
+
+Session tokens are looked up by their SHA-256 digest; stores never see a token. Expired sessions are deleted at each sign-in, because Cloud Run stops idle instances before a daily timer would fire. A request that fails with 503 logs its cause with the `requestId` the caller got; on Cloud Run, search the logs for that ID. `GET /health` needs no sign-in and returns 200 when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise 503. On SIGTERM or Ctrl-C the server stops accepting connections and gives running requests 7 seconds to finish, sends the last metrics and exits. Keep credentials and request bodies out of proxy logs.
+
+Tests use synthetic identity tokens.
 
 ## Rate limits
 Each limit allows a burst of its full size and refills evenly over a minute. The numbers are constants in `cmd/api/main.go`.
@@ -112,9 +137,10 @@ A query takes its name from a leading `-- name: some_name` comment, so give each
 
 The `lockin.*` counters go up after the transaction commits, so a repeated upload is not counted twice, and they add no queries. Category keywords are the one label with text people typed. Each process reports up to 200 of them and counts the rest as `(other)`; sessions without a category are `(none)`. A crash loses counts that were not sent yet, so use PostgreSQL when a number must be exact.
 
-## Session history rollout
+## Session history
 
-Deploy the API before the iOS outbox upgrade. Migration 005 backs up retry evidence on each completed session, and the API continues populating the legacy event table for rollback compatibility. The history endpoint accepts a bounded UTC interval and an optional cursor. Each page belongs to the authenticated account. Retire the server event table in a later migration after deployment and rollback verification.
+`GET /v1/focus-sessions` returns the caller's sessions that overlap a window of at most 48 hours,
+newest first, 100 at a time. `nextCursor` leads to the next page of the same window.
 
 ## Session breaks
 
@@ -147,7 +173,7 @@ sessions alone. A session can omit the ID.
 
 `DELETE /v1/focus-categories/{categoryId}` permanently deletes the category's sessions, with
 their breaks and moods, and archives the category. Archiving with `PATCH`, as older apps do,
-keeps the sessions. The streak never drops because of a delete: `recomputeStreak` starts from
+keeps the sessions. The streak never drops because of a delete: `countStreak` starts from
 the saved `focus_streak` row, so every day of that run still counts and the best run only
 grows. A session that ended before its category was deleted or archived but is uploaded
 later is not stored, and gets the sync status `CATEGORY_DELETED`. No migration is needed.
@@ -159,7 +185,7 @@ brings the UUIDs back, so run `just backup-production` before deploying it. It b
 versions made for OpenAPI 0.16.0 and earlier: they can't load categories or history, or
 upload sessions with a category, until they are updated.
 
-Each category has a `key_word`, computed by `categoryKey` from its name: lowercase,
+Each category has a `key_word`, computed by `focus.CategoryKey` from its name: lowercase,
 with runs of spaces as one `_`. It is unique per user, archived categories included,
 and isn't returned by the API. Creating a category whose key exists updates that
 category's name and colour, restores it if archived, and returns it with the ID it had,
@@ -169,4 +195,4 @@ Renaming onto another category's key is refused with `CATEGORY_CONFLICT`.
 Migration 014 adds the column empty. `just backfill-categories --dry-run` shows the
 production keys and any duplicates without changing anything, and needs migration 016.
 `just backfill-categories` applies the migrations and fills the keys in. Run it whenever
-`categoryKey` changes. It is safe to repeat.
+`focus.CategoryKey` changes. It is safe to repeat.
