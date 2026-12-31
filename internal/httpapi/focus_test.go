@@ -44,7 +44,8 @@ func TestFocusTransactions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now().UTC().Truncate(time.Second)
+	// In the past, because the 24-hour session below may not end more than a day ahead.
+	start := time.Now().UTC().AddDate(0, 0, -3).Truncate(time.Second)
 	createSession := func(s time.Time) auth.FocusSession {
 		return auth.FocusSession{
 			ClientID:         uuid.New(),

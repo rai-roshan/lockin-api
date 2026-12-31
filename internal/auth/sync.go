@@ -141,7 +141,7 @@ func applyOneSession(ctx context.Context, tx pgx.Tx, ownerIntID int64, in SyncSe
 		Breaks:           in.Breaks,
 		ExtendedSeconds:  in.ExtendedSeconds,
 	}
-	if err != nil || !session.valid() {
+	if err != nil || !session.valid() || time.Until(session.EndedAt) > maxClockLead {
 		return SyncSessionResult{ClientID: in.ClientID, Status: string(InvalidSession)}, nil, nil
 	}
 	status, receipt, err := inSavepointReceipt(ctx, tx, func(sp pgx.Tx) (SessionReceipt, error) {

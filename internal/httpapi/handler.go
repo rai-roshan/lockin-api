@@ -7,6 +7,7 @@ import (
 	"io"
 	"lockin-api/internal/auth"
 	"lockin-api/internal/ratelimit"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -66,6 +67,9 @@ func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 					status = 401
 				}
 			}
+			if status == http.StatusServiceUnavailable {
+				logFailure(r, id, e)
+			}
 			w.WriteHeader(status)
 			result = map[string]string{"code": code, "requestId": id}
 		}
@@ -79,6 +83,15 @@ func wrapSized(limit int64, fn endpoint) http.HandlerFunc {
 		}
 		json.NewEncoder(w).Encode(result)
 	}
+}
+
+// logFailure records why a request got a 503, under the request ID the caller was given.
+func logFailure(r *http.Request, id string, e error) {
+	level := slog.LevelError
+	if errors.Is(r.Context().Err(), context.Canceled) {
+		level = slog.LevelInfo // the caller hung up
+	}
+	slog.Log(r.Context(), level, "request failed", "requestId", id, "method", r.Method, "route", r.Pattern, "error", e.Error())
 }
 
 func decode(r *http.Request, v any) error {

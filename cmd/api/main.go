@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"lockin-api/internal/auth"
 	"lockin-api/internal/httpapi"
 	"lockin-api/internal/metrics"
 	"lockin-api/internal/ratelimit"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // so time zones don't depend on the image
 )
 
 const (
@@ -32,6 +33,32 @@ const (
 	signInPerIP     = 10
 	requestsPerUser = 60
 )
+
+const googleKeys = "https://www.googleapis.com/oauth2/v3/certs"
+
+// setUpLogs makes log entries JSON on Cloud Run, with the field names Cloud Logging reads.
+func setUpLogs() {
+	if os.Getenv("K_SERVICE") == "" {
+		return
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) > 0 {
+			return a
+		}
+		switch a.Key {
+		case slog.MessageKey:
+			a.Key = "message"
+		case slog.LevelKey:
+			a.Key = "severity"
+			if a.Value.String() == slog.LevelWarn.String() {
+				a.Value = slog.StringValue("WARNING")
+			}
+		}
+		return a
+	}})))
+	// What still goes through log is log.Fatal.
+	slog.SetLogLoggerLevel(slog.LevelError)
+}
 
 func required(name string) string {
 	v := os.Getenv(name)
@@ -88,6 +115,7 @@ func backfillCategoryKeys(ctx context.Context, db *pgxpool.Pool, dryRun bool) {
 }
 
 func main() {
+	setUpLogs()
 	command := strings.Join(os.Args[1:], " ")
 	switch command {
 	case "", "migrate", "backfill-category-keys", "backfill-category-keys --dry-run":
@@ -118,8 +146,8 @@ func main() {
 		backfillCategoryKeys(ctx, db, true)
 		return
 	}
-	if auth.Migrate(ctx, db) != nil {
-		log.Fatal("database migration failed")
+	if e := auth.Migrate(ctx, db); e != nil {
+		log.Fatal("database migration failed: ", e)
 	}
 	switch command {
 	case "migrate":
@@ -129,29 +157,13 @@ func main() {
 		return
 	}
 	// Not ctx: sign-ins still draining after SIGTERM may need to fetch Google's keys.
-	client := oidc.ClientContext(context.Background(), &http.Client{Timeout: 5 * time.Second})
-	keys := oidc.NewRemoteKeySet(client, "https://www.googleapis.com/oauth2/v3/certs")
-	verifier := oidc.NewVerifier("https://accounts.google.com", keys, &oidc.Config{ClientID: required("GOOGLE_AUDIENCE"), SupportedSigningAlgs: []string{"RS256"}})
+	verifier := auth.NewGoogleVerifier(context.Background(), googleKeys, required("GOOGLE_AUDIENCE"))
 	s := auth.New(db, verifier, auth.NewPostgresSessions(db, sessionLifetime), renewWindow)
 	product, e := metrics.NewProduct(meters)
 	if e != nil {
 		log.Fatal("cannot count product metrics: ", e)
 	}
 	s.CountProduct(product)
-	go func() {
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if s.DeleteExpiredSessions(ctx) != nil {
-					log.Print("session cleanup failed")
-				}
-			}
-		}
-	}()
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -178,10 +190,10 @@ func main() {
 	flushCtx, cancel := context.WithTimeout(context.Background(), metrics.FlushTimeout)
 	defer cancel()
 	if e := stopMetrics(flushCtx); e != nil {
-		log.Print("last metrics were not sent: ", e)
+		slog.Warn("last metrics were not sent", "error", e)
 	}
 	if served != nil {
 		log.Fatal("server stopped: ", served)
 	}
-	log.Print("server stopped cleanly")
+	slog.Info("server stopped cleanly")
 }

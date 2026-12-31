@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -81,9 +82,9 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	if uuid.Validate(installationID) != nil || idToken == "" {
 		return out, Invalid
 	}
-	token, err := s.verifier.Verify(ctx, idToken)
-	if err != nil || token.Subject == "" {
-		return out, BadIdentity
+	token, err := verifyGoogle(ctx, s.verifier, idToken)
+	if err != nil {
+		return out, err
 	}
 	var claims struct {
 		Name     *string
@@ -106,8 +107,8 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	candidate := uuid.Must(uuid.NewV7()).String()
 	err = tx.QueryRow(ctx, `-- name: identity_upsert
  INSERT INTO auth_identities(issuer,subject,user_id)
- VALUES('https://accounts.google.com',$1,$2) ON CONFLICT(issuer,subject)
- DO UPDATE SET subject=excluded.subject RETURNING user_id`, token.Subject, candidate).Scan(&out.User.ID)
+ VALUES($3,$1,$2) ON CONFLICT(issuer,subject)
+ DO UPDATE SET subject=excluded.subject RETURNING user_id`, token.Subject, candidate, googleIssuer).Scan(&out.User.ID)
 	if err != nil {
 		return out, err
 	}
@@ -129,6 +130,10 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	sessionToken, session, err := s.sessions.Create(ctx, out.User.ID, installationID)
 	if err != nil {
 		return out, err
+	}
+	// Here rather than on a timer: Cloud Run stops idle instances long before a daily timer fires.
+	if err := s.sessions.DeleteExpired(ctx); err != nil {
+		slog.WarnContext(ctx, "expired sessions were not deleted", "error", err)
 	}
 	out.SessionToken = sessionToken
 	out.ExpiresAt = session.ExpiresAt
@@ -184,9 +189,4 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 		return err
 	}
 	return s.sessions.RevokeDevice(ctx, session.UserID, session.InstallationID)
-}
-
-// DeleteExpiredSessions removes sessions past their expiry. Run it on a schedule.
-func (s *Service) DeleteExpiredSessions(ctx context.Context) error {
-	return s.sessions.DeleteExpired(ctx)
 }
