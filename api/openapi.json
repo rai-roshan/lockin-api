@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "LOCK IN API",
-  "version": "0.20.0"
+  "version": "0.21.0"
  },
  "paths": {
   "/health": {
@@ -1147,7 +1147,7 @@
   "/v1/focus-stats": {
    "get": {
     "operationId": "FocusStats",
-    "description": "Per-day focused totals over a calendar range in the given IANA time zone, plus the account's daily-focus streak. focusedSeconds per day is the sum over sessions started that local day of (ended - started) minus break time. A day counts towards the streak at 600+ focused seconds; the current streak stays alive while the last active day is today or yesterday in tz. Days with no sessions are omitted. Range span is at most ~1 year.",
+    "description": "Focused totals per day and per category over a calendar range in the given IANA time zone, plus the account's daily-focus streak. focusedSeconds per day is the sum over sessions started that local day of (ended - started) minus break time. A day counts towards the streak at 600+ focused seconds; the current streak stays alive while the last active day is today or yesterday in tz. Days with no sessions are omitted. Range span is at most ~1 year.",
     "security": [
      {
       "bearer": []
@@ -1186,7 +1186,7 @@
     ],
     "responses": {
      "200": {
-      "description": "Per-day totals and streak",
+      "description": "Totals per day and per category, and the streak",
       "content": {
        "application/json": {
         "schema": {
@@ -1719,6 +1719,39 @@
        ]
       }
      },
+     "categories": {
+      "type": "array",
+      "description": "Totals per category over the whole range, most focused time first. They add up to the same time and sessions as days. Categories with no sessions are omitted.",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "categoryId": {
+         "type": "integer",
+         "format": "int64",
+         "nullable": true,
+         "description": "Null for sessions saved without a category, which are grouped by their own name."
+        },
+        "name": {
+         "type": "string",
+         "description": "The category's current name."
+        },
+        "focusedSeconds": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "sessionCount": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "categoryId",
+        "name",
+        "focusedSeconds",
+        "sessionCount"
+       ]
+      }
+     },
      "streak": {
       "type": "object",
       "additionalProperties": false,
@@ -1745,6 +1778,7 @@
     },
     "required": [
      "days",
+     "categories",
      "streak"
     ]
    },
