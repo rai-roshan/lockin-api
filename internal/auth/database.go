@@ -3,6 +3,10 @@ package auth
 import (
 	"context"
 	_ "embed"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -54,8 +58,30 @@ var focusStreak string
 //go:embed migrations/016_focus_category_int_id.sql
 var focusCategoryIntID string
 
+//go:embed migrations/017_session_signed_in_at.sql
+var sessionSignedInAt string
+
 // migrations run in order; a migration's version is its position, from 1.
-var migrations = []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions, focusCleanup, dropSessionEvents, idRedesign, focusSessionMetadata, focusCategoryKey, focusStreak, focusCategoryIntID}
+var migrations = []string{initial, rotation, focus, earlyFinish, focusHistory, focusCategories, focusCategoryColor, focusSessionFeedback, sessions, focusCleanup, dropSessionEvents, idRedesign, focusSessionMetadata, focusCategoryKey, focusStreak, focusCategoryIntID, sessionSignedInAt}
+
+const (
+	// Supabase's session pooler allows 15 connections, and a deploy runs two instances for a while.
+	maxConnections = 6
+
+	// A request gives up after 10 seconds, but PostgreSQL would carry on without these.
+	statementTimeout = 9 * time.Second
+	lockTimeout      = 3 * time.Second
+)
+
+// LimitWaits caps the pool's connections and how long a query may run or wait for a lock.
+func LimitWaits(config *pgxpool.Config) {
+	config.MaxConns = maxConnections
+	config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, fmt.Sprintf("SET statement_timeout=%d; SET lock_timeout=%d",
+			statementTimeout.Milliseconds(), lockTimeout.Milliseconds()))
+		return err
+	}
+}
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	tx, e := db.Begin(ctx)
@@ -63,6 +89,10 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 		return e
 	}
 	defer tx.Rollback(ctx)
+	// A migration may take longer than a request is allowed to; see LimitWaits.
+	if _, e = tx.Exec(ctx, "SET LOCAL statement_timeout=0; SET LOCAL lock_timeout=0"); e != nil {
+		return e
+	}
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(45389122)"); e != nil {
 		return e
 	}

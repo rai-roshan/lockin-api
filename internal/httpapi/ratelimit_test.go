@@ -90,6 +90,15 @@ func TestUserLimit(t *testing.T) {
 	expectStatus(t, call("/v1/auth/logout", "user-1", "203.0.113.1"), 204)
 }
 
+func TestUploadLimit(t *testing.T) {
+	_, call := limited(Limits{Sync: ratelimit.NewMemory(1, time.Minute)})
+	expectStatus(t, call("/v1/sync", "user-1", ""), 400)
+	expectStatus(t, call("/v1/sync", "user-1", ""), 429)
+	expectStatus(t, call("/v1/sync", "user-2", ""), 400)
+	// Other requests don't count.
+	expectStatus(t, call("/v1/focus-categories", "user-1", ""), 422)
+}
+
 func TestOverallLimitStopsBeforeSessionLookup(t *testing.T) {
 	sessions, call := limited(Limits{Overall: ratelimit.NewMemory(2, time.Minute)})
 	expectStatus(t, call("/v1/sync", "bad", ""), 401)

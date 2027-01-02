@@ -80,7 +80,7 @@ func (s *Service) FocusStats(ctx context.Context, userID, from, to, tzName strin
 	if err != nil {
 		return result, err
 	}
-	streak, err := s.ensureStreak(ctx, ownerIntID, tzName, loc)
+	streak, err := s.ensureStreak(ctx, userID, ownerIntID, tzName, loc)
 	if err != nil {
 		return result, err
 	}
@@ -154,7 +154,7 @@ func (s *Service) focusTotals(ctx context.Context, ownerIntID int64, tzName, fro
 
 // ensureStreak reads the maintained streak row (the common path, a single query). It recomputes
 // only when the row is missing or the stored time zone differs from the request's.
-func (s *Service) ensureStreak(ctx context.Context, ownerIntID int64, tzName string, loc *time.Location) (StreakSummary, error) {
+func (s *Service) ensureStreak(ctx context.Context, userID string, ownerIntID int64, tzName string, loc *time.Location) (StreakSummary, error) {
 	var tzStored *string
 	var start, last *time.Time
 	var longest *int
@@ -166,14 +166,19 @@ func (s *Service) ensureStreak(ctx context.Context, ownerIntID int64, tzName str
 		return StreakSummary{}, err
 	}
 	if longest == nil || tzStored == nil || *tzStored != tzName {
-		return s.recomputeAndRead(ctx, ownerIntID, tzName, loc)
+		return s.recomputeAndRead(ctx, userID, ownerIntID, tzName, loc)
 	}
 	return streakSummary(*longest, start, last, loc), nil
 }
 
 // recomputeAndRead stores the request's time zone and rebuilds the streak row under the owner lock,
 // so it is consistent with concurrent session writes. Used on first read and on a time-zone change.
-func (s *Service) recomputeAndRead(ctx context.Context, ownerIntID int64, tzName string, loc *time.Location) (StreakSummary, error) {
+func (s *Service) recomputeAndRead(ctx context.Context, userID string, ownerIntID int64, tzName string, loc *time.Location) (StreakSummary, error) {
+	done, err := s.writes.take(ctx, userID)
+	if err != nil {
+		return StreakSummary{}, err
+	}
+	defer done()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return StreakSummary{}, err

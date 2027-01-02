@@ -32,6 +32,7 @@ const (
 	overallPerIP    = 300
 	signInPerIP     = 10
 	requestsPerUser = 60
+	uploadsPerUser  = 10
 )
 
 const googleKeys = "https://www.googleapis.com/oauth2/v3/certs"
@@ -132,6 +133,7 @@ func main() {
 	if e != nil {
 		log.Fatal("invalid database configuration")
 	}
+	auth.LimitWaits(config)
 	meters, stopMetrics, e := metrics.Start(ctx)
 	if e != nil {
 		log.Fatal("invalid metrics configuration: ", e)
@@ -173,6 +175,7 @@ func main() {
 		Overall: ratelimit.NewMemory(overallPerIP, time.Minute),
 		SignIn:  ratelimit.NewMemory(signInPerIP, time.Minute),
 		User:    ratelimit.NewMemory(requestsPerUser, time.Minute),
+		Sync:    ratelimit.NewMemory(uploadsPerUser, time.Minute),
 	}
 	if e := metrics.RecordPool(meters, db); e != nil {
 		log.Fatal("cannot measure the connection pool: ", e)

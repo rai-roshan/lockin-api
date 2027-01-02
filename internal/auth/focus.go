@@ -72,6 +72,9 @@ func (s FocusSession) valid() bool {
 	if s.ExtendedSeconds < 0 || s.ExtendedSeconds > int64(maxSessionSpan/time.Second) {
 		return false
 	}
+	if len(s.Breaks) > maxBreaks {
+		return false
+	}
 	// Breaks belong to the planned time, so none may reach into the extra time.
 	away, ok := breakTime(s.Breaks, s.StartedAt, s.plannedEnd())
 	if !ok {

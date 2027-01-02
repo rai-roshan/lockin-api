@@ -88,3 +88,18 @@ func TestSessionWithBreaksIsValid(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionBreakLimit(t *testing.T) {
+	start := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	for count, want := range map[int]bool{maxBreaks: true, maxBreaks + 1: false} {
+		breaks := make([]FocusBreak, count)
+		for i := range breaks {
+			breaks[i] = FocusBreak{Type: breakType, StartedAt: start.Add(time.Duration(2*i) * time.Second), DurationSeconds: 1}
+		}
+		s := FocusSession{ClientID: uuid.New(), Name: "Read", StartedAt: start, DurationSeconds: 3600, CompletionReason: "end",
+			EndedAt: start.Add(time.Hour + time.Duration(count)*time.Second), Breaks: breaks}
+		if s.valid() != want {
+			t.Errorf("%d breaks: valid = %v", count, !want)
+		}
+	}
+}

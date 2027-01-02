@@ -37,6 +37,8 @@ type Service struct {
 	renew time.Duration
 	// product counts sign-ups and sessions; nil counts nothing.
 	product *metrics.Product
+	// writes spaces out one user's writes.
+	writes turns
 }
 
 // New builds a Service. renewWindow is how close to expiry a session is rotated.
@@ -140,24 +142,29 @@ func (s *Service) SignIn(ctx context.Context, idToken, installationID string) (S
 	return out, nil
 }
 
-// Authenticate resolves a session token to its user. It returns a Renewal when the session is
-// close to expiry, which the caller surfaces to the client; the presented token stays valid.
-func (s *Service) Authenticate(ctx context.Context, token string) (string, *Renewal, error) {
+// Authenticate resolves a session token to its live session.
+func (s *Service) Authenticate(ctx context.Context, token string) (Session, error) {
 	session, err := s.sessions.Lookup(ctx, token)
 	if errors.Is(err, ErrNoSession) {
-		return "", nil, Unauthorized
+		return session, Unauthorized
 	}
+	return session, err
+}
+
+// Renew returns a Renewal when the session is close to expiry, which the caller surfaces to the
+// client, and nil otherwise. The presented token stays valid, so a failure is not fatal.
+func (s *Service) Renew(ctx context.Context, session Session) *Renewal {
+	if time.Until(session.ExpiresAt) > s.renew {
+		return nil
+	}
+	token, next, err := s.sessions.Renew(ctx, session)
 	if err != nil {
-		return "", nil, err
-	}
-	var renewal *Renewal
-	if time.Until(session.ExpiresAt) <= s.renew {
-		// A failed rotation is not fatal: the presented token is still valid for now.
-		if next, ns, e := s.sessions.Renew(ctx, session); e == nil {
-			renewal = &Renewal{Token: next, ExpiresAt: ns.ExpiresAt}
+		if !errors.Is(err, ErrNotRenewed) {
+			slog.WarnContext(ctx, "session was not renewed", "error", err)
 		}
+		return nil
 	}
-	return session.UserID, renewal, nil
+	return &Renewal{Token: token, ExpiresAt: next.ExpiresAt}
 }
 
 // CheckDatabase reports whether PostgreSQL answers a query.
