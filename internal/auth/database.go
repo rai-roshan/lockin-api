@@ -2,7 +2,10 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	_ "embed"
+	"errors"
 	"fmt"
 	"time"
 
@@ -81,6 +84,18 @@ func LimitWaits(config *pgxpool.Config) {
 			statementTimeout.Milliseconds(), lockTimeout.Milliseconds()))
 		return err
 	}
+}
+
+// VerifyServer makes the pool connect only to a server whose certificate is signed by caPEM and
+// names the host, like sslmode=verify-full. sslmode=require encrypts without checking either.
+func VerifyServer(config *pgxpool.Config, caPEM string) error {
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(caPEM)) {
+		return errors.New("no certificate in the database CA")
+	}
+	config.ConnConfig.TLSConfig = &tls.Config{RootCAs: roots, ServerName: config.ConnConfig.Host, MinVersion: tls.VersionTLS12}
+	config.ConnConfig.Fallbacks = nil // they could connect without TLS
+	return nil
 }
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {

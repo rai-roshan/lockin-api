@@ -134,6 +134,13 @@ func main() {
 		log.Fatal("invalid database configuration")
 	}
 	auth.LimitWaits(config)
+	if ca := os.Getenv("DATABASE_CA_CERT"); ca != "" {
+		if e := auth.VerifyServer(config, ca); e != nil {
+			log.Fatal("invalid DATABASE_CA_CERT: ", e)
+		}
+	} else if os.Getenv("K_SERVICE") != "" {
+		slog.Warn("DATABASE_CA_CERT is not set, so the database server's identity is not checked")
+	}
 	meters, stopMetrics, e := metrics.Start(ctx)
 	if e != nil {
 		log.Fatal("invalid metrics configuration: ", e)

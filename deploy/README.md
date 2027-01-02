@@ -42,6 +42,7 @@ Repository variables (Settings > Secrets and variables > Actions > Variables):
 | `GOOGLE_AUDIENCE` | the Web OAuth client ID |
 | `BACKUP_BUCKET` | `lock-in-app-517807-lockin-backups` |
 | `GRAFANA_OTLP_ENDPOINT` | the Grafana Cloud OTLP endpoint, ending in `/otlp`; empty turns metrics off |
+| `DATABASE_CA_SECRET` | `lockin-database-ca`, once that secret exists (see [Check the database server](#check-the-database-server)); empty leaves the check off |
 
 No GitHub secrets are needed: Actions authenticates to Google Cloud through
 Workload Identity Federation. Add required reviewers to the `production`
@@ -49,7 +50,11 @@ environment if you want to approve each deploy.
 
 ## Workflows
 
-- `test.yml` runs the Go tests on `main` only (or by hand).
+- `test.yml` runs the Go tests on pull requests and on `main`.
+- `vulnerabilities.yml` checks the code against Go's list of known vulnerabilities, on pull
+  requests and every Monday. It doesn't block a deploy.
+- Dependabot opens one pull request a month for Go modules and one for the actions, which are
+  pinned to commits.
 - `deploy.yml` runs after the tests pass on `main` (or by hand). It builds the
   image, pushes it tagged with the commit SHA, deploys it by digest and checks
   that `/health` answers `200` (the database is reachable) and `/v1/me` answers
@@ -76,8 +81,6 @@ image and keeps the service's other settings, so a change to the flags in
 `deploy.yml` still needs that workflow. `just backup-production` doesn't do the
 restore check.
 
-Pull requests don't run the tests, so run `just test` before merging.
-
 Rollback: `gcloud run services update-traffic lockin-api --region asia-south1 --to-revisions <previous-revision>=100`.
 
 Restore, connected as the `lockin` role (the URL in `lockin-database-url`):
@@ -91,6 +94,38 @@ pg_restore --no-owner --clean --if-exists --single-transaction --exit-on-error \
 This replaces the current data, and either completes or changes nothing. Don't
 restore as an admin role: the tables would then belong to that role and the API
 would lose access to them.
+
+## Check the database server
+
+`sslmode=require` encrypts the connection but accepts any server. With Supabase's certificate in
+`DATABASE_CA_CERT`, the API only connects to a server that Supabase signed for that host. Until
+it is set, the API logs a warning at startup.
+
+1. In Supabase, open Database > Settings > SSL Configuration and download the certificate.
+2. Check it against the database before changing anything. This must print `1`:
+   ```sh
+   URL=$(gcloud secrets versions access latest --secret=lockin-database-url --project lock-in-app-517807)
+   docker run --rm -e URL="$(printf '%s' "$URL" | sed 's/sslmode=require/sslmode=verify-full/')" \
+     -e PGSSLROOTCERT=/ca.crt -v "$PWD/<downloaded file>:/ca.crt:ro" postgres:17 sh -c 'psql "$URL" -Atc "SELECT 1"'
+   unset URL
+   ```
+3. Store it and let the API read it:
+   ```sh
+   gcloud secrets create lockin-database-ca --project lock-in-app-517807 \
+     --replication-policy=user-managed --locations=asia-south1 --data-file="<downloaded file>"
+   gcloud secrets add-iam-policy-binding lockin-database-ca --project lock-in-app-517807 \
+     --member="serviceAccount:lockin-api-runtime@lock-in-app-517807.iam.gserviceaccount.com" \
+     --role=roles/secretmanager.secretAccessor
+   ```
+4. Set the repository variable `DATABASE_CA_SECRET` to `lockin-database-ca`, for deploys by GitHub
+   Actions, and give it to the running service:
+   ```sh
+   gcloud run services update lockin-api --project lock-in-app-517807 --region asia-south1 \
+     --update-secrets "DATABASE_CA_CERT=lockin-database-ca:latest"
+   ```
+
+If the certificate is wrong, the new revision doesn't start and Cloud Run keeps the old one. The
+backup and `just backfill-categories` still connect with `sslmode=require`.
 
 ## Metrics
 
